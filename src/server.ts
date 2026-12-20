@@ -133,6 +133,8 @@ async function main() {
           intervalMs: config.KEEPER_INTERVAL_MS,
           campaignTtlLedgers: config.CAMPAIGN_TTL_LEDGERS,
           thresholdLedgers: config.KEEPER_TTL_THRESHOLD_LEDGERS,
+          maxCampaignsPerSweep: config.KEEPER_MAX_CAMPAIGNS_PER_SWEEP,
+          feeBudgetStroops: config.KEEPER_FEE_BUDGET_STROOPS,
         });
       }
     } else {

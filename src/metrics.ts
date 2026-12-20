@@ -27,6 +27,10 @@ export const cacheRequests = new Counter({
   registers: [],
 });
 
+/** Keeper TTL extension attempts by outcome. */
+export const keeperBumps = new Counter({
+  name: 'aidline_keeper_bumps_total',
+  help: 'Keeper TTL extension attempts by outcome',
 /** Webhook delivery attempts by outcome: `delivered`, `retried` (will try again) or `failed` (gave up). */
 export const webhookDeliveries = new Counter({
   name: 'aidline_webhook_deliveries_total',
@@ -81,6 +85,7 @@ export function registerMetrics(app: FastifyInstance) {
   registry.registerMetric(rpcCallDuration);
   registry.registerMetric(streamRefused);
   registry.registerMetric(cacheRequests);
+  registry.registerMetric(keeperBumps);
   registry.registerMetric(webhookDeliveries);
 
   new Gauge({

@@ -78,6 +78,8 @@ export const configSchema = z.object({
   CAMPAIGN_TTL_LEDGERS: z.coerce.number().int().positive().default(172_800),
   KEEPER_TTL_THRESHOLD_LEDGERS: z.coerce.number().int().positive().default(7_200),
   KEEPER_INTERVAL_MS: z.coerce.number().int().min(60_000).default(3_600_000),
+  KEEPER_MAX_CAMPAIGNS_PER_SWEEP: z.coerce.number().int().positive().default(50),
+  KEEPER_FEE_BUDGET_STROOPS: z.coerce.number().int().positive().default(10_000_000),
 });
 
 export type Config = z.infer<typeof configSchema> & {
