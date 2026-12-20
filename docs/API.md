@@ -47,10 +47,10 @@ Liveness probe: `200 { "ok": true }` while the process is running. It does not t
 Readiness probe for load balancers and orchestrators.
 
 ```json
-{ "ready": true, "checks": { "database": "ok", "indexer": "ok" } }
+{ "ready": true, "checks": { "database": "ok", "indexer": "ok", "storage": "ok" } }
 ```
 
-Returns `503` when the database cannot be reached (`checks.database` is `unavailable`) or when the indexer is enabled but has not written in the last 60 seconds (`checks.indexer` is `not_synced`, `stale` or `unavailable`). When the indexer is disabled (`INDEXER_ENABLED=false` or no `AIDLINE_CONTRACT_ID`), only the database is checked.
+Returns `503` when the database cannot be reached (`checks.database` is `unavailable`) or when the indexer is enabled but has not written in the last 60 seconds (`checks.indexer` is `not_synced`, `stale` or `unavailable`). `checks.storage` is `unavailable` when the proof storage driver cannot be reached: an unreadable local upload directory, or an S3 endpoint that fails the signed read. Storage is checked whether or not the indexer is enabled. When the indexer is disabled (`INDEXER_ENABLED=false` or no `AIDLINE_CONTRACT_ID`), the indexer check is skipped.
 
 ### `GET /metrics`
 

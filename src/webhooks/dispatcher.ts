@@ -1,4 +1,5 @@
 import type { Db } from '../db/pool.js';
+import { webhookDeliveries } from '../metrics.js';
 
 /**
  * Delivery worker for campaign webhooks. It runs on its own timer and only
@@ -125,6 +126,7 @@ export async function processDueDeliveries(
         [delivery.id],
       );
       result.delivered++;
+      webhookDeliveries.inc({ outcome: 'delivered' });
       log.info(`webhook delivered to ${delivery.url}`);
       continue;
     }
@@ -142,9 +144,11 @@ export async function processDueDeliveries(
     );
     if (terminal) {
       result.failed++;
+      webhookDeliveries.inc({ outcome: 'failed' });
       log.error({ url: delivery.url, error: message }, 'webhook failed after all retries');
     } else {
       result.retried++;
+      webhookDeliveries.inc({ outcome: 'retried' });
       log.warn(`webhook to ${delivery.url} failed (attempt ${attempt}), retrying in ${delay}ms`);
     }
   }

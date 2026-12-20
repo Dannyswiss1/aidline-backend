@@ -127,14 +127,18 @@ export async function metaRoutes(app: FastifyInstance) {
     async () => ({ ok: true }),
   );
 
-  /** Readiness: the database is reachable and, when enabled, the indexer is up to date. */
+  /** Readiness: the database and storage are reachable, and the indexer is current when enabled. */
   const readyBody = {
     type: 'object',
     properties: {
       ready: flag,
       checks: {
         type: 'object',
-        properties: { database: { type: 'string' }, indexer: { type: 'string' } },
+        properties: {
+          database: { type: 'string' },
+          indexer: { type: 'string' },
+          storage: { type: 'string' },
+        },
       },
     },
   } as const;
@@ -148,7 +152,11 @@ export async function metaRoutes(app: FastifyInstance) {
       },
     },
     async (_req, reply) => {
-      const checks: { database: string; indexer: string } = { database: 'ok', indexer: 'ok' };
+      const checks: { database: string; indexer: string; storage: string } = {
+        database: 'ok',
+        indexer: 'ok',
+        storage: 'ok',
+      };
 
       try {
         await app.db.query('SELECT 1');
@@ -174,7 +182,13 @@ export async function metaRoutes(app: FastifyInstance) {
         }
       }
 
-      const ready = checks.database === 'ok' && checks.indexer === 'ok';
+      try {
+        await app.storage.check?.();
+      } catch {
+        checks.storage = 'unavailable';
+      }
+
+      const ready = checks.database === 'ok' && checks.indexer === 'ok' && checks.storage === 'ok';
       if (!ready) reply.code(503);
       return { ready, checks };
     },

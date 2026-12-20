@@ -70,6 +70,8 @@ export const configSchema = z.object({
   // Keeper: a funded testnet/mainnet secret used only to extend campaign TTLs.
   // Kept out of the repo; loaded from the environment at boot.
   AIDLINE_KEEPER_SECRET: z.string().default(''),
+  // Lets a production server start even when the keeper key is the contract admin (not recommended).
+  KEEPER_ALLOW_ADMIN_KEY: falseBool,
   // #7: require a wallet signature on metadata and proof uploads. Off until the frontend signs
   // its requests; turning it on before that would block campaign creation and proof uploads.
   REQUIRE_SIGNED_WRITES: falseBool,
