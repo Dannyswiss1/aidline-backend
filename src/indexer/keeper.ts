@@ -1,5 +1,7 @@
 import type { Db } from '../db/pool.js';
 import type { ContractTtlExtender } from '../stellar/contract.js';
+import { BASE_FEE } from '@stellar/stellar-sdk';
+import { keeperBumps } from '../metrics.js';
 
 /**
  * #22: keeps long running campaigns from falling out of contract storage.
@@ -19,6 +21,8 @@ export interface KeeperOptions {
   intervalMs: number;
   campaignTtlLedgers: number;
   thresholdLedgers: number;
+  maxCampaignsPerSweep: number;
+  feeBudgetStroops: number;
 }
 
 export interface KeeperLog {
@@ -48,12 +52,25 @@ export async function bumpExpiringCampaignTtls(
     `SELECT id FROM campaigns
       WHERE status = 'active'
         AND COALESCE(ttl_extended_ledger, created_ledger) <= $1
-      ORDER BY id`,
-    [cutoff],
+      ORDER BY COALESCE(ttl_extended_ledger, created_ledger) ASC
+      LIMIT $2`,
+    [cutoff, opts.maxCampaignsPerSweep],
   );
 
   let bumped = 0;
+  let spentStroops = 0;
+  const baseFeeStroops = Number(BASE_FEE);
+
   for (const row of rows) {
+    // Check fee budget before attempting the transaction
+    if (spentStroops + baseFeeStroops > opts.feeBudgetStroops) {
+      log.info(
+        { spentStroops, budget: opts.feeBudgetStroops, remaining: rows.length - bumped },
+        'keeper: fee budget reached, stopping sweep',
+      );
+      break;
+    }
+
     const id = BigInt(row.id);
     try {
       await extender.extendCampaignTtl(id);
@@ -62,9 +79,12 @@ export async function bumpExpiringCampaignTtls(
         row.id,
       ]);
       bumped += 1;
+      spentStroops += baseFeeStroops;
+      keeperBumps.inc({ outcome: 'success' });
       log.info({ campaignId: row.id, ledger: currentLedger }, 'keeper: extended campaign TTL');
     } catch (err) {
       // One bad campaign must not stop the rest of the batch.
+      keeperBumps.inc({ outcome: 'error' });
       log.error({ err, campaignId: row.id }, 'keeper: failed to extend campaign TTL');
     }
   }

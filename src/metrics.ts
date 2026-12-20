@@ -27,6 +27,14 @@ export const cacheRequests = new Counter({
   registers: [],
 });
 
+/** Keeper TTL extension attempts by outcome. */
+export const keeperBumps = new Counter({
+  name: 'aidline_keeper_bumps_total',
+  help: 'Keeper TTL extension attempts by outcome',
+  labelNames: ['outcome'],
+  registers: [],
+});
+
 export type RpcMethod = 'getEvents' | 'simulateTransaction' | 'sendTransaction';
 
 /** Times one RPC call and records it as `success` or `error`; errors are re-thrown unchanged. */
@@ -73,6 +81,7 @@ export function registerMetrics(app: FastifyInstance) {
   registry.registerMetric(rpcCallDuration);
   registry.registerMetric(streamRefused);
   registry.registerMetric(cacheRequests);
+  registry.registerMetric(keeperBumps);
 
   new Gauge({
     name: 'aidline_stream_open_connections',
