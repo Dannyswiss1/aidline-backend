@@ -9,7 +9,12 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/pool.js';
 import { Indexer, type EventSource } from '../src/indexer/indexer.js';
 import type { ChainCampaign } from '../src/stellar/contract.js';
-import { httpSend, processDueDeliveries, type SendResult } from '../src/webhooks/dispatcher.js';
+import {
+  httpSend,
+  processDueDeliveries,
+  type SendResult,
+} from '../src/webhooks/dispatcher.js';
+import { pruneOldWebhookDeliveries } from '../src/webhooks/deliveries.js';
 import { chainCampaign, CONTRACT_ID, events, resetDb, setupApp, signRequest } from './helpers.js';
 
 const { app, db } = (await setupApp()) as {
@@ -236,6 +241,47 @@ describe('webhook subscriptions', () => {
       txHash: release.txHash,
       proof: { uri: 'http://api.test/proofs/00000000-0000-4000-8000-000000000001' },
     });
+  });
+
+  it('prunes expired history but keeps each subscription latest result and pending deliveries', async () => {
+    const subscriptionIds: string[] = [];
+    for (const url of [
+      'https://example.org/older-history',
+      'https://example.org/latest-only',
+      'https://example.org/pending-history',
+    ]) {
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO webhook_subscriptions (id, campaign_id, url)
+         VALUES (gen_random_uuid(), 7, $1)
+         RETURNING id`,
+        [url],
+      );
+      subscriptionIds.push(rows[0]!.id);
+    }
+
+    await db.query(
+      `INSERT INTO webhook_deliveries
+         (id, subscription_id, event_id, campaign_id, payload, status, created_at)
+       VALUES
+         (gen_random_uuid(), $1, 'older', 7, '{}', 'delivered', now() - interval '120 days'),
+         (gen_random_uuid(), $1, 'newer', 7, '{}', 'failed', now() - interval '100 days'),
+         (gen_random_uuid(), $1, 'recent', 7, '{}', 'delivered', now() - interval '10 days'),
+         (gen_random_uuid(), $2, 'latest-only', 7, '{}', 'failed', now() - interval '100 days'),
+         (gen_random_uuid(), $3, 'pending-old', 7, '{}', 'pending', now() - interval '120 days'),
+         (gen_random_uuid(), $3, 'completed-old', 7, '{}', 'delivered', now() - interval '130 days')`,
+      subscriptionIds,
+    );
+
+    expect(await pruneOldWebhookDeliveries(db, 90)).toBe(3);
+    const { rows } = await db.query<{ event_id: string; status: string }>(
+      'SELECT event_id, status FROM webhook_deliveries ORDER BY event_id',
+    );
+    expect(rows).toEqual([
+      { event_id: 'latest-only', status: 'failed' },
+      { event_id: 'newer', status: 'failed' },
+      { event_id: 'pending-old', status: 'pending' },
+      { event_id: 'recent', status: 'delivered' },
+    ]);
   });
 
   it('retries failures with backoff and logs the last error', async () => {

@@ -84,10 +84,11 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 
 | Variable                     | Default | Notes                                                             |
 | ---------------------------- | ------- | ----------------------------------------------------------------- |
-| `WEBHOOK_POLL_MS`            | `5000`  | How often due deliveries are sent                                 |
-| `WEBHOOK_MAX_ATTEMPTS`       | `5`     | Attempts before a delivery is marked failed                       |
-| `WEBHOOK_ALLOW_PRIVATE_URLS` | `false` | Allow local/private receiver URLs. Only for development and tests |
-| `WEBHOOK_MAX_PER_CAMPAIGN`   | `20`    | Maximum webhook subscriptions one campaign may hold. Extra subscribes get 422 |
+| `WEBHOOK_POLL_MS`                  | `5000`  | How often due deliveries are sent                                 |
+| `WEBHOOK_MAX_ATTEMPTS`             | `5`     | Attempts before a delivery is marked failed                       |
+| `WEBHOOK_DELIVERY_RETENTION_DAYS`  | `90`    | Days to retain delivery history; each subscription's latest result is always kept |
+| `WEBHOOK_ALLOW_PRIVATE_URLS`       | `false` | Allow local/private receiver URLs. Only for development and tests |
+| `WEBHOOK_MAX_PER_CAMPAIGN`         | `20`    | Maximum webhook subscriptions one campaign may hold. Extra subscribes get 422 |
 
 ## Event stream
 
