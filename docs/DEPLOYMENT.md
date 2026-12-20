@@ -121,6 +121,18 @@ On a host with a disposable filesystem, choose one of these:
 2. **Use object storage** (S3, Cloudflare R2 or similar) with `STORAGE_DRIVER=s3`, so the files live off the instance. The URLs stay under `PUBLIC_BASE_URL/uploads/`, so URIs already on chain keep working once the files are copied over. See [STORAGE.md](STORAGE.md) for the settings and a worked example.
 3. **Pin the evidence elsewhere** (for example on IPFS) and pass that URI to `approve_milestone` instead of the URI returned by `POST /proofs`. The upload endpoint still stores files through the configured driver, so this only helps for proofs you publish yourself, but it does leave a durable URI on chain.
 
+### Moving existing files to S3
+
+Switching `STORAGE_DRIVER` from `local` to `s3` does not copy files that are already on disk. Before (or right after) the switch, run the copy command on the instance that still has the uploads:
+
+1. Set the `S3_*` variables and `UPLOAD_DIR` as for the new driver. Keep `STORAGE_DRIVER=local` for now.
+2. Run `npm run storage:migrate`. It copies every file under `UPLOAD_DIR` to `S3_BUCKET` under the same key, so the public URLs do not change. It prints a JSON report with `scanned`, `copied`, `alreadyPresent` and `conflicts`.
+3. Run it again if you like. Files that already match in the bucket are counted as `alreadyPresent` and not re-uploaded.
+4. A key listed in `conflicts` holds different bytes in the bucket. The command leaves it alone and exits with code 1. Check it by hand before you continue.
+5. Set `STORAGE_DRIVER=s3` and redeploy.
+
+The command never deletes or changes local files, so keep the local directory until you have checked the bucket.
+
 ## Going to mainnet
 
 Do not point this backend at mainnet until the contract has had an external audit. When it has:
