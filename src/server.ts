@@ -160,7 +160,7 @@ async function main() {
 
   const statsTimer = startDailySnapshotScheduler(db, app.log.child({ module: 'stats' }));
 
-  const gdacsTimer = config.GDACS_ENABLED
+  const gdacsScheduler = config.GDACS_ENABLED
     ? startGdacsScheduler(
         db,
         config.GDACS_FEED_URL,
@@ -179,7 +179,7 @@ async function main() {
     indexer?.stop();
     if (keeperTimer) clearInterval(keeperTimer);
     clearInterval(statsTimer);
-    if (gdacsTimer) clearInterval(gdacsTimer);
+    gdacsScheduler?.stop();
     clearInterval(webhookTimer);
     await app.close();
     await db.end();
