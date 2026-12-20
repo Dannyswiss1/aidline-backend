@@ -8,6 +8,8 @@
     "build": "tsc -p tsconfig.build.json && cp -r src/db/migrations dist/db/",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "storage:migrate": "tsx --env-file-if-exists=.env src/storage/migrate.ts",
+    "events:unknown": "tsx --env-file-if-exists=.env src/indexer/unknown-events.ts",
     "reindex": "tsx --env-file-if-exists=.env src/indexer/reindex.ts",
     "metadata:orphans": "tsx --env-file-if-exists=.env src/indexer/metadata-orphans.ts",
     "proofs:orphans": "tsx --env-file-if-exists=.env src/indexer/proofs-orphans.ts",
