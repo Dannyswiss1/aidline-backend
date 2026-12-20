@@ -27,6 +27,14 @@ export const cacheRequests = new Counter({
   registers: [],
 });
 
+/** Webhook delivery attempts by outcome: `delivered`, `retried` (will try again) or `failed` (gave up). */
+export const webhookDeliveries = new Counter({
+  name: 'aidline_webhook_deliveries_total',
+  help: 'Webhook delivery attempts by outcome',
+  labelNames: ['outcome'],
+  registers: [],
+});
+
 export type RpcMethod = 'getEvents' | 'simulateTransaction' | 'sendTransaction';
 
 /** Times one RPC call and records it as `success` or `error`; errors are re-thrown unchanged. */
@@ -73,6 +81,7 @@ export function registerMetrics(app: FastifyInstance) {
   registry.registerMetric(rpcCallDuration);
   registry.registerMetric(streamRefused);
   registry.registerMetric(cacheRequests);
+  registry.registerMetric(webhookDeliveries);
 
   new Gauge({
     name: 'aidline_stream_open_connections',
@@ -143,6 +152,23 @@ export function registerMetrics(app: FastifyInstance) {
         this.set(last ? Math.max(0, (Date.now() - new Date(last).getTime()) / 1000) : -1);
       } catch (err) {
         app.log.warn({ err }, 'could not read indexer sync age for metrics');
+      }
+    },
+  });
+
+  // Deliveries waiting for a retry. A rising value means a receiver has been failing.
+  new Gauge({
+    name: 'aidline_webhook_deliveries_waiting_retry',
+    help: 'Webhook deliveries waiting for a retry after a failed attempt',
+    registers: [registry],
+    async collect() {
+      try {
+        const { rows } = await app.db.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM webhook_deliveries WHERE status = 'pending' AND attempts > 0",
+        );
+        this.set(rows[0]?.count ?? 0);
+      } catch (err) {
+        app.log.warn({ err }, 'could not read webhook retry backlog for metrics');
       }
     },
   });

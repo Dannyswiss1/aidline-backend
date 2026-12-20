@@ -104,6 +104,7 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 | `CAMPAIGN_TTL_LEDGERS`         | `172800`  | Expected storage TTL the contract grants each campaign. Must match the value compiled into the contract |
 | `KEEPER_TTL_THRESHOLD_LEDGERS` | `7200`    | Ledgers before expiry at which the keeper starts extending (~10 hours at 5 s per ledger)                |
 | `KEEPER_INTERVAL_MS`           | `3600000` | How often the TTL sweep runs in milliseconds (minimum `60000`)                                          |
+| `KEEPER_ALLOW_ADMIN_KEY`       | `false`   | Allow production startup when the keeper key is the contract admin (not recommended)                    |
 
 If `AIDLINE_KEEPER_SECRET` is empty, every extension attempt is logged as an error and no campaign TTLs are extended. See [KEEPER.md](KEEPER.md) for how to create and fund the keeper key.
 

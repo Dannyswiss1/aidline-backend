@@ -79,6 +79,12 @@ The command inserts only missing `daily_stats_snapshots` rows from the first eve
 
 Watch the process logs for indexer errors. A failed page is retried on the next tick, so brief RPC outages heal themselves.
 
+## Keeper key
+
+`AIDLINE_KEEPER_SECRET` only extends campaign storage TTLs, so it must never be the contract admin key. Create a separate account, fund it with only the XLM needed for fees, and set its secret as `AIDLINE_KEEPER_SECRET`. See [KEEPER.md](KEEPER.md).
+
+At boot the server compares the keeper's public key with the admin set from the indexed `admin_changes` events. If they match, it logs a `SECURITY WARNING`. With `NODE_ENV=production` it refuses to start unless `KEEPER_ALLOW_ADMIN_KEY=true` is set. Use that override only as a temporary measure, and replace the key as soon as you can.
+
 ## Rebuilding a database
 
 If the Postgres database is lost or `indexer_state` must be reset, run `npm run reindex` with the same `.env` used by the service. The command reads `campaign_count` and every `get_campaign` value from the contract, upserts current campaign state safely, clears the cursor, and exits. The normal indexer then resumes from the oldest ledger retained by the RPC. History events older than the RPC retention window cannot be reconstructed; current campaign totals remain authoritative because they come from contract state.

@@ -1,9 +1,10 @@
 import { pathToFileURL } from 'node:url';
 
 import { Keypair, rpc } from '@stellar/stellar-sdk';
+import type { FastifyBaseLogger } from 'fastify';
 
 import { buildApp } from './app.js';
-import { contractIds, loadConfig } from './config.js';
+import { type Config, contractIds, loadConfig } from './config.js';
 import { migrate } from './db/migrate.js';
 import { createPool, type Db } from './db/pool.js';
 import { Indexer } from './indexer/indexer.js';
@@ -52,6 +53,35 @@ export async function connectWithRetry(
   }
 }
 
+/**
+ * #263: the keeper key only extends TTLs, so it must not be the contract admin. Otherwise a leaked
+ * server environment would give full control of the contract. The admin set comes from the indexed
+ * admin events, so this check reflects what the indexer has seen.
+ */
+export async function warnIfKeeperIsAdmin(
+  db: Db,
+  keeperPublicKey: string,
+  config: Config,
+  log: FastifyBaseLogger,
+): Promise<void> {
+  const { rows } = await db.query<{ admin: string; action: 'added' | 'removed' }>(
+    'SELECT admin, action FROM admin_changes ORDER BY created_at ASC, ledger ASC, event_id ASC',
+  );
+  const admins = new Set<string>();
+  for (const row of rows) {
+    if (row.action === 'added') admins.add(row.admin);
+    else admins.delete(row.admin);
+  }
+  if (!admins.has(keeperPublicKey)) return;
+
+  const message =
+    'the keeper key is the contract admin. A leaked server environment would give full control of the contract. Use a separate, low balance keeper key (see docs/DEPLOYMENT.md).';
+  if (config.NODE_ENV === 'production' && !config.KEEPER_ALLOW_ADMIN_KEY) {
+    throw new Error(`refusing to start: ${message} Set KEEPER_ALLOW_ADMIN_KEY=true to override.`);
+  }
+  log.warn(`!!! SECURITY WARNING: ${message}`);
+}
+
 async function main() {
   const db = await connectWithRetry(config.DATABASE_URL, {
     createPool: (url) =>
@@ -85,8 +115,14 @@ async function main() {
   let keeperTimer: NodeJS.Timeout | null = null;
   if (config.INDEXER_ENABLED && server && reader) {
     if (config.AIDLINE_KEEPER_SECRET) {
+      let keeper: Keypair | null = null;
       try {
-        const keeper = Keypair.fromSecret(config.AIDLINE_KEEPER_SECRET);
+        keeper = Keypair.fromSecret(config.AIDLINE_KEEPER_SECRET);
+      } catch (err) {
+        app.log.error({ err }, 'keeper disabled: AIDLINE_KEEPER_SECRET is not a valid secret key');
+      }
+      if (keeper) {
+        await warnIfKeeperIsAdmin(db, keeper.publicKey(), config, app.log);
         const extender = new AidlineContract(
           server,
           config.AIDLINE_CONTRACT_ID,
@@ -98,8 +134,6 @@ async function main() {
           campaignTtlLedgers: config.CAMPAIGN_TTL_LEDGERS,
           thresholdLedgers: config.KEEPER_TTL_THRESHOLD_LEDGERS,
         });
-      } catch (err) {
-        app.log.error({ err }, 'keeper disabled: AIDLINE_KEEPER_SECRET is not a valid secret key');
       }
     } else {
       app.log.warn('keeper disabled: set AIDLINE_KEEPER_SECRET to extend campaign TTLs');

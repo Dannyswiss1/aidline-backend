@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 
 import type { Config } from '../config.js';
@@ -21,6 +21,8 @@ export interface StorageDriver {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
   get(key: string): Promise<StoredObject | null>;
   delete(key: string): Promise<void>;
+  /** Cheap read that throws when the backing store cannot be reached. Used by /ready. */
+  check?(): Promise<void>;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -30,6 +32,9 @@ const CONTENT_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.pdf': 'application/pdf',
 };
+
+/** Key read by the readiness probe. It is not expected to exist; the read only proves access. */
+const PROBE_KEY = '.readiness-probe';
 
 export function contentTypeFor(key: string): string {
   return CONTENT_TYPES[extname(key).toLowerCase()] ?? 'application/octet-stream';
@@ -55,6 +60,10 @@ class LocalStorage implements StorageDriver {
 
   constructor(config: Config) {
     this.root = resolve(config.UPLOAD_DIR);
+  }
+
+  async check(): Promise<void> {
+    await stat(this.root);
   }
 
   async put(key: string, body: Buffer, _contentType: string): Promise<void> {
@@ -151,6 +160,11 @@ class S3Storage implements StorageDriver {
     return new URL(
       `https://${this.config.S3_BUCKET}.s3.${this.config.S3_REGION}.amazonaws.com/${encoded}`,
     );
+  }
+
+  async check(): Promise<void> {
+    // A signed GET proves both the endpoint and the credentials. A missing key returns null.
+    await this.get(PROBE_KEY);
   }
 
   async put(key: string, body: Buffer, contentType: string): Promise<void> {
