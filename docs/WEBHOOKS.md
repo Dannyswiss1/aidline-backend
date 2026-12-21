@@ -1,10 +1,10 @@
 # Webhook receiver guide
 
-Campaign organisers can subscribe an HTTPS endpoint to receive a `POST` request each time a milestone is released on their campaign. This guide covers the payload, the request headers, the retry schedule, timeouts, and how to write a minimal receiver.
+Campaign organisers can subscribe an HTTPS endpoint to receive a `POST` request for selected campaign events. This guide covers subscription types, payloads, request headers, the retry schedule, timeouts, and how to write a minimal receiver.
 
 ## Overview
 
-Webhooks are delivered by a background worker that runs inside the same process as the API. When the indexer commits a `milestone_released` event it inserts one delivery row per subscriber. The worker picks up due rows, sends the `POST`, and records the outcome. Slow or failing receivers never block the indexer or API requests.
+Webhooks are delivered by a background worker that runs inside the same process as the API. When the indexer commits an event it inserts one delivery row for each subscriber that selected that event type. Replayed events cannot enqueue a second delivery. The worker picks up due rows, sends the `POST`, and records the outcome. Slow or failing receivers never block the indexer or API requests.
 
 ## Subscribing
 
@@ -12,9 +12,15 @@ Webhooks are delivered by a background worker that runs inside the same process 
 POST /campaigns/:id/webhooks
 Content-Type: application/json
 
-{ "url": "https://hooks.example.org/aidline/releases" }
+{
+  "url": "https://hooks.example.org/aidline/events",
+  "eventTypes": ["donation", "milestone_released", "cancellation", "refund"]
+}
 ```
 
+Supported `eventTypes` are `donation`, `milestone_released`, `cancellation` and `refund`. Omitting the field preserves the previous behavior and subscribes to `milestone_released` only.
+
+The URL must be `http` or `https`, must not contain embedded credentials (no `user:pass@`), and must not point at a private or loopback host. Returns `201` with the subscription id on success. See [API.md](API.md#webhooks) for the full management endpoints (list, delete, inspect deliveries).
 The URL must be `http` or `https`, must not contain embedded credentials (no `user:pass@`), and must not point at a private or loopback host. The host is checked again before every delivery: the platform resolves the name, and a delivery is refused if any address it returns is private, loopback, link local or a cloud metadata address. A failed check is recorded as the delivery's `lastError`. Returns `201` with the subscription id on success. See [API.md](API.md#webhooks) for the full management endpoints (list, delete, inspect deliveries).
 
 Only the campaign creator can subscribe (#251). Send the wallet signature headers (`x-stellar-address`, `x-stellar-timestamp`, `x-stellar-nonce`, `x-stellar-signature`, `x-stellar-campaign`), signed for purpose `webhooks:subscribe` and this campaign's id, from the creator's wallet. A missing or invalid signature returns `401`; a valid signature from any other wallet, or one for a different campaign, returns `403`.
@@ -27,9 +33,9 @@ The dispatcher sends a `POST` with a JSON body and these fixed headers:
 | ----------------- | --------------------- |
 | `Content-Type`    | `application/json`    |
 | `User-Agent`      | `aidline-webhook/1.0` |
-| `X-Aidline-Event` | `milestone_released`  |
+| `X-Aidline-Event` | The event type in the request body |
 
-Currently `milestone_released` is the only event type. The `X-Aidline-Event` header is safe to use for routing if you receive webhooks from multiple systems.
+The `X-Aidline-Event` value matches the payload's `event` field and can be used to route requests.
 
 ## Payload
 
@@ -40,6 +46,8 @@ Currently `milestone_released` is the only event type. The `X-Aidline-Event` hea
   "campaignId": "7",
   "milestoneIndex": 0,
   "amount": "1000000000",
+  "fee": "10000000",
+  "netAmount": "990000000",
   "txHash": "a1b2c3d4...",
   "releasedAt": "2026-11-01T14:30:00.000Z",
   "proof": {
@@ -60,16 +68,28 @@ Currently `milestone_released` is the only event type. The `X-Aidline-Event` hea
 
 | Field            | Type   | Description                                                                                     |
 | ---------------- | ------ | ----------------------------------------------------------------------------------------------- |
-| `event`          | string | Always `"milestone_released"`                                                                   |
+| `event`          | string | `"milestone_released"` for this payload                                                        |
 | `eventId`        | string | On-chain event id. Unique per delivery; use it to deduplicate                                   |
 | `campaignId`     | string | Numeric campaign id as a decimal string                                                         |
 | `milestoneIndex` | number | Zero-based index of the released milestone                                                      |
 | `amount`         | string | Released amount in the token's smallest unit (stroops). Parse with `BigInt()`, not `Number`     |
+| `fee`            | string | Release fee in stroops                                                                          |
+| `netAmount`      | string | `amount - fee`, in stroops                                                                      |
 | `txHash`         | string | Stellar transaction hash                                                                        |
 | `releasedAt`     | string | ISO 8601 ledger close time                                                                      |
 | `proof`          | object | Evidence attached by the verifier. `id`, `note` and `files` are `null` when no proof was linked |
 
 `proof.files` is an array; each file has `name`, `type` (MIME), `size` (bytes) and `url`.
+
+The other event payloads are:
+
+| `event`          | Additional fields                  |
+| ---------------- | ---------------------------------- |
+| `donation`       | `donor`, `amount`, `donatedAt`     |
+| `cancellation`   | `cancelledAt`                      |
+| `refund`         | `donor`, `amount`, `refundedAt`    |
+
+Each also includes `eventId`, `campaignId` and `txHash`. Amounts are stroop strings.
 
 ## How to respond
 

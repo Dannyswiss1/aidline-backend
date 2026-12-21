@@ -17,6 +17,7 @@ export type AidlineEvent = EventBase &
         campaignId: bigint;
         index: number;
         amount: bigint;
+        fee: bigint;
         proofUri: string;
       }
     | { type: 'campaign_cancelled'; campaignId: bigint }
@@ -103,19 +104,29 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
         ),
       };
     case 'released':
-    case 'milestone_released':
+    case 'milestone_released': {
+      const releaseValues = Array.isArray(data) ? data : null;
+      const legacyRelease = releaseValues !== null && typeof releaseValues[1] === 'string';
+      const feeValue =
+        releaseValues && !legacyRelease
+          ? releaseValues[1]
+          : (data as Record<string, unknown>).fee ?? 0n;
       return {
         ...base,
         type: 'milestone_released',
         campaignId: BigInt(topics[1]),
         index: topics[0] === 'released' ? Number(topics[2]) : Number(data.index),
         amount: BigInt(
-          (topics[0] === 'released' ? (data as unknown as unknown[])[0] : data.amount) as bigint,
+          (topics[0] === 'released' ? releaseValues?.[0] : data.amount) as bigint,
         ),
+        fee: BigInt(feeValue as bigint),
         proofUri: String(
-          topics[0] === 'released' ? (data as unknown as unknown[])[1] : data.proof_uri,
+          topics[0] === 'released'
+            ? releaseValues?.[legacyRelease ? 1 : 3]
+            : data.proof_uri,
         ),
       };
+    }
     case 'canceled':
     case 'campaign_cancelled':
       return { ...base, type: 'campaign_cancelled', campaignId: BigInt(topics[1]) };

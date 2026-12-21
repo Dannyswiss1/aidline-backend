@@ -6,6 +6,8 @@ import { dateTime, documentRoute, errorResponse, nullableString } from '../lib/o
 
 const query = pagination.extend({
   severity: z.enum(['orange', 'red']).optional(),
+  country: z.string().trim().min(1).max(200).optional(),
+  eventType: z.string().trim().min(1).max(100).optional(),
 });
 
 const alert = {
@@ -27,6 +29,66 @@ const alert = {
 export async function alertRoutes(app: FastifyInstance) {
   app.get(
     '/alerts',
+    {
+      schema: {
+        tags: ['alerts'],
+        summary: 'Recent GDACS alerts, optionally filtered by country and event type',
+        querystring: {
+          type: 'object',
+          properties: {
+            severity: { type: 'string', enum: ['orange', 'red'] },
+            country: { type: 'string' },
+            eventType: { type: 'string' },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+            offset: { type: 'integer', minimum: 0, default: 0 },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    eventType: { type: 'string' },
+                    severity: { type: 'string', enum: ['orange', 'red'] },
+                    title: { type: 'string' },
+                    location: { type: ['string', 'null'] },
+                    country: { type: ['string', 'null'] },
+                    url: { type: ['string', 'null'] },
+                    publishedAt: { type: ['string', 'null'], format: 'date-time' },
+                    fetchedAt: { type: 'string', format: 'date-time' },
+                    campaignIds: { type: 'array', items: { type: 'string' } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req) => {
+      const q = query.parse(req.query);
+      const { rows } = await app.db.query(
+        `SELECT a.id, a.event_type AS "eventType", a.severity, a.title, a.location, a.country, a.url,
+                a.published_at AS "publishedAt", a.fetched_at AS "fetchedAt",
+                COALESCE(linked.campaign_ids, ARRAY[]::TEXT[]) AS "campaignIds"
+         FROM gdacs_alerts a
+         LEFT JOIN LATERAL (
+           SELECT array_agg(c.id::text ORDER BY c.id) AS campaign_ids
+           FROM campaign_metadata m
+           JOIN campaigns c ON c.metadata_id = m.id
+           WHERE m.alert_id = a.id
+         ) linked ON TRUE
+         WHERE ($1::text IS NULL OR a.severity = $1)
+           AND ($2::text IS NULL OR LOWER(a.country) = LOWER($2))
+           AND ($3::text IS NULL OR a.event_type = $3)
+         ORDER BY a.published_at DESC NULLS LAST, a.fetched_at DESC
+         LIMIT $4 OFFSET $5`,
+        [q.severity ?? null, q.country ?? null, q.eventType ?? null, q.limit, q.offset],
     documentRoute({
       tag: 'alerts',
       summary: 'Recent GDACS disaster alerts, newest first',

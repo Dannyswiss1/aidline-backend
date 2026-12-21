@@ -175,11 +175,12 @@ The same fields, plus `metadata.description` and a milestone timeline:
 "milestones": [
   {
     "index": 0, "amount": "1000000000", "released": true,
+    "fee": "10000000", "netAmount": "990000000",
     "releasedAt": "...", "txHash": "4c5d...",
     "proofUri": "http://.../proofs/<id>",
     "proof": { "id": "...", "note": "Delivered 40 water tanks", "files": [{ "name": "...", "type": "image/png", "size": 204800, "url": "..." }] }
   },
-  { "index": 1, "amount": "1500000000", "released": false, "releasedAt": null, "txHash": null, "proofUri": null, "proof": null }
+  { "index": 1, "amount": "1500000000", "released": false, "fee": null, "netAmount": null, "releasedAt": null, "txHash": null, "proofUri": null, "proof": null }
 ]
 ```
 
@@ -221,7 +222,7 @@ Query: `limit` (max 100, default 20), `offset`.
 
 ### `GET /campaigns/:id/releases`
 
-The milestone payouts for one campaign, newest first, without the rest of the campaign. Use it when you only need the payout history, for example to page through it. Each item has `index`, `amount`, `releasedAt`, `txHash`, `proofUri` and `proof` (the same shape as the milestone timeline in `GET /campaigns/:id`, or `null` when no proof is linked).
+The milestone payouts for one campaign, newest first, without the rest of the campaign. Use it when you only need the payout history, for example to page through it. Each item has `index`, `amount`, `fee`, `netAmount`, `releasedAt`, `txHash`, `proofUri` and `proof` (the same shape as the milestone timeline in `GET /campaigns/:id`, or `null` when no proof is linked). `fee` and `netAmount` are exact stroop strings; `netAmount` is `amount - fee`. Releases indexed before fee data was available return `fee: "0"`.
 
 Query: `limit` (max 100, default 20), `offset`. Releases that share a timestamp are ordered by event id so pages never repeat or skip an item.
 
@@ -231,6 +232,8 @@ Query: `limit` (max 100, default 20), `offset`. Releases that share a timestamp 
     {
       "index": 1,
       "amount": "300",
+      "fee": "10",
+      "netAmount": "290",
       "releasedAt": "2026-10-03T09:15:00.000Z",
       "txHash": "9f2e...",
       "proofUri": "http://.../proofs/<id>",
@@ -287,7 +290,7 @@ Returns a CSV file containing the complete financial activity for a campaign: do
 
 ### `GET /releases`
 
-Recent milestone payouts across all campaigns, newest first. Each item has `campaignId`, `campaignTitle`, `location`, `kind`, `index`, `amount`, `releasedAt`, `txHash`, `verifier`, `verifierName`, `proofUri` and `proof`. Paginated with `limit` and `offset`.
+Recent milestone payouts across all campaigns, newest first. Each item has `campaignId`, `campaignTitle`, `location`, `kind`, `index`, `amount`, `fee`, `netAmount`, `releasedAt`, `txHash`, `verifier`, `verifierName`, `proofUri` and `proof`. Amounts, fees and net amounts are stroop strings; older releases without a decoded fee report `"0"`. Paginated with `limit` and `offset`.
 
 Cached in memory for 10 seconds per `limit`/`offset` pair, with the same `Cache-Control` and `X-Cache` headers as `/stats`. Indexer writes invalidate the cache immediately.
 
@@ -307,8 +310,9 @@ Create the story for a campaign before calling `create_campaign` on chain.
 | `location`    | 2 to 120 chars                                     |
 | `category`    | optional, one of the values from `GET /categories` |
 | `imageUrl`    | optional URL                                       |
+| `alertId`     | optional GDACS alert id from `GET /alerts`         |
 
-Returns `201 { "id": "<uuid>", "uri": "http://.../metadata/<uuid>" }`. Pass `uri` as `metadata_uri` to the contract. Metadata is immutable.
+Returns `201 { "id": "<uuid>", "uri": "http://.../metadata/<uuid>" }`. Pass `uri` as `metadata_uri` to the contract. When `alertId` is supplied, the metadata links the campaign to that existing alert; `GET /alerts` then lists the indexed campaign id in `campaignIds`. Metadata is immutable.
 
 ### Wallet signed writes
 
@@ -335,6 +339,8 @@ nonce: <nonce>
 For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. For webhook listing use `purpose: webhooks:list` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
 
 ### `GET /metadata/:id`
+
+Returns the immutable metadata record, including `alertId` (a GDACS alert id or `null`).
 
 ### `GET /categories`
 
@@ -509,19 +515,19 @@ data: {"campaignId":"0","actor":"G...","amount":"500","milestoneIndex":null,"txH
 
 ### `GET /alerts`
 
-Recent GDACS disaster alerts, newest first. Query: `severity` (`orange` | `red`), `limit` (max 100, default 20), `offset`. Returns `{ items }` with `id`, `eventType`, `severity`, `title`, `location`, `country`, `url`, `publishedAt` and `fetchedAt`.
+Recent GDACS disaster alerts, newest first. Query: `severity` (`orange` | `red`), `country` (case-insensitive exact match), `eventType` (exact match, such as `flood`), `limit` (max 100, default 20), `offset`. Returns `{ items }` with `id`, `eventType`, `severity`, `title`, `location`, `country`, `url`, `publishedAt`, `fetchedAt` and `campaignIds` (an empty array when no campaign is linked).
 
 ## Webhooks
 
-Campaign organisers can subscribe a URL to milestone release notifications. Delivery is enqueued in the indexer's transaction, so one on-chain release produces one delivery per subscriber, even if the event is replayed. A separate worker sends JSON POSTs and retries failures with capped exponential backoff; failures are logged and the last error is kept on the delivery record. See [WEBHOOKS.md](WEBHOOKS.md) for the full payload format, retry schedule, timeout behaviour and receiver examples.
+Campaign organisers can subscribe a URL to donation, milestone release, cancellation and refund notifications. Delivery is enqueued in the indexer's transaction, so a replayed on-chain event produces at most one delivery per subscriber. A separate worker sends JSON POSTs and retries failures with capped exponential backoff; failures are logged and the last error is kept on the delivery record. See [WEBHOOKS.md](WEBHOOKS.md) for payload formats, retry schedule, timeout behaviour and receiver examples.
 
 ### `POST /campaigns/:id/webhooks`
 
-Body `{ "url": "https://example.org/hook" }`. Returns `201 { id, campaignId, url, createdAt }`. `409 already_subscribed` when the same URL is already registered. Private hosts and embedded credentials are rejected unless `WEBHOOK_ALLOW_PRIVATE_URLS=true`.
+Body `{ "url": "https://example.org/hook", "eventTypes": ["donation", "milestone_released", "cancellation", "refund"] }`. `eventTypes` is optional and defaults to `["milestone_released"]` for compatibility. Returns `201 { id, campaignId, url, createdAt, eventTypes }`. `409 already_subscribed` when the same URL is already registered. Private hosts and embedded credentials are rejected unless `WEBHOOK_ALLOW_PRIVATE_URLS=true`.
 
 ### `GET /campaigns/:id/webhooks`
 
-Returns `{ items: [{ id, campaignId, createdAt }] }`. URLs are never included in the response. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` matching the campaign id; the signer must be the campaign creator.
+Returns `{ items: [{ id, campaignId, eventTypes, createdAt }] }`. URLs are never included in the response. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` matching the campaign id; the signer must be the campaign creator.
 
 | Status | body `error`   | Condition                                               |
 | ------ | -------------- | ------------------------------------------------------- |

@@ -502,7 +502,8 @@ export async function campaignRoutes(app: FastifyInstance) {
       if (!row) return notFound(reply, 'campaign');
 
       const releases = await app.db.query(
-        `SELECT r.index, r.amount, r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
+        `SELECT r.index, r.amount, r.fee, r.amount - r.fee AS "netAmount",
+              r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
               r.created_at AS "releasedAt",
               CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
                 'id', p.id, 'note', p.note, 'files', p.files) END AS proof
@@ -519,6 +520,8 @@ export async function campaignRoutes(app: FastifyInstance) {
           amount,
           released: Boolean(release),
           releasedAt: release?.releasedAt ?? null,
+          fee: release?.fee ?? null,
+          netAmount: release?.netAmount ?? null,
           txHash: release?.txHash ?? null,
           proofUri: release?.proofUri ?? null,
           proof: release?.proof ? normalizeProofFiles(release.proof, base) : null,
@@ -771,7 +774,8 @@ export async function campaignRoutes(app: FastifyInstance) {
     if (!exists.rows[0]) return notFound(reply, 'campaign');
 
     const { rows } = await app.db.query(
-      `SELECT r.index, r.amount, r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
+      `SELECT r.index, r.amount, r.fee, r.amount - r.fee AS "netAmount",
+              r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
               r.created_at AS "releasedAt",
               CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
                 'id', p.id, 'note', p.note, 'files', p.files) END AS proof

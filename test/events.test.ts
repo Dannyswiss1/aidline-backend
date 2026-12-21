@@ -11,14 +11,24 @@ describe('decodeEvent', () => {
     expect(ev).toMatchObject({ type: 'donated', campaignId: 7n, donor, amount: 2500n });
   });
 
-  it('decodes a milestone release with its proof', () => {
-    const ev = decodeEvent(events.released(1n, 2, 400n, 'http://api.test/proofs/x'));
+  it('decodes a milestone release fee and proof', () => {
+    const ev = decodeEvent(events.released(1n, 2, 400n, 'http://api.test/proofs/x', 25n));
     expect(ev).toMatchObject({
       type: 'milestone_released',
       campaignId: 1n,
       index: 2,
       amount: 400n,
+      fee: 25n,
       proofUri: 'http://api.test/proofs/x',
+    });
+  });
+
+  it('defaults the fee to zero for legacy milestone release events', () => {
+    expect(decodeEvent(events.releasedLegacy(1n, 2, 400n, 'ipfs://proof'))).toMatchObject({
+      type: 'milestone_released',
+      amount: 400n,
+      fee: 0n,
+      proofUri: 'ipfs://proof',
     });
   });
 
