@@ -470,6 +470,12 @@ A CSV file of one donor's donations and refunds, oldest first. It uses the same 
 
 **Errors**: `400 validation_error` when the address is not a valid Stellar account.
 
+## Sponsors
+
+### `GET /sponsors/:address`
+
+Everything a sponsor has put into sponsor pools, per campaign. `deposited` is the sum of pool deposits, `matched` the sum of amounts matched from those pools, and `returned` the sum of deposits handed back. Amounts are numeric strings. `totals` adds the pools up. Unknown addresses return zero totals and an empty `pools` array.
+
 ## Events
 
 ### `GET /events`

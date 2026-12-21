@@ -149,10 +149,31 @@ export interface JobLogger {
   error(obj: unknown, msg: string): void;
 }
 
+export interface GdacsScheduler {
+  stop(): void;
+}
+
+/** Upper bound for the delay between polls while the feed keeps failing. */
+export const GDACS_MAX_BACKOFF_MS = 60 * 60_000;
+
 /**
- * Starts the poller as an isolated job. Every failure is caught and logged, so
- * a slow or broken GDACS feed can never take the API or the indexer down.
- * The timer is returned so the caller can clear it on shutdown.
+ * Delay before the next poll. A success keeps the base interval. Each consecutive
+ * failure doubles it, up to `maxMs` (and never below the base interval).
+ */
+export function nextGdacsDelay(
+  pollMs: number,
+  consecutiveFailures: number,
+  maxMs = GDACS_MAX_BACKOFF_MS,
+): number {
+  if (consecutiveFailures === 0) return pollMs;
+  return Math.min(pollMs * 2 ** consecutiveFailures, Math.max(pollMs, maxMs));
+}
+
+/**
+ * Starts the poller as an isolated job. Every failure is caught, so a slow or
+ * broken GDACS feed can never take the API or the indexer down. Failures back
+ * off exponentially and are logged once per outage; the first success after an
+ * outage resets the delay and logs the recovery. Call `stop()` on shutdown.
  */
 export function startGdacsScheduler(
   db: Db,
@@ -160,16 +181,35 @@ export function startGdacsScheduler(
   pollMs: number,
   log: JobLogger,
   fetchFn: typeof fetch = fetch,
-): NodeJS.Timeout {
-  const tick = async () => {
+  maxBackoffMs = GDACS_MAX_BACKOFF_MS,
+): GdacsScheduler {
+  let failures = 0;
+  let stopped = false;
+  let timer: NodeJS.Timeout | null = null;
+
+  const schedule = (delay: number) => {
+    if (!stopped) timer = setTimeout(() => void tick(), delay);
+  };
+
+  const tick = async (): Promise<void> => {
     try {
       const inserted = await pollGdacs(db, feedUrl, fetchFn);
+      if (failures > 0) log.info(`GDACS feed recovered after ${failures} failed poll(s)`);
+      failures = 0;
       if (inserted) log.info(`stored ${inserted} new GDACS alert(s)`);
     } catch (err) {
-      log.error({ err }, 'GDACS poll failed; will retry on the next tick');
+      failures += 1;
+      // Only the first failure of an outage is logged; later polls stay quiet until recovery.
+      if (failures === 1) log.error({ err }, 'GDACS poll failed; backing off until the feed recovers');
     }
+    schedule(nextGdacsDelay(pollMs, failures, maxBackoffMs));
   };
 
   void tick();
-  return setInterval(() => void tick(), pollMs);
+  return {
+    stop() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    },
+  };
 }
