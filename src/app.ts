@@ -58,6 +58,12 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
   version: string;
 };
 
+/** Last path segment reduced to characters that are safe inside a quoted header value (#273). */
+function safeDownloadName(key: string): string {
+  const base = (key.split('/').pop() ?? '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  return base || 'download';
+}
+
 export async function buildApp(
   config: Config,
   db: Db,
@@ -201,10 +207,15 @@ export async function buildApp(
     const key = (req.params as { '*': string })['*'];
     const object = await app.storage.get(key);
     if (!object) return notFound(reply, 'file');
-    return reply
+    reply
       .header('content-type', object.contentType)
-      .header('cache-control', 'public, max-age=31536000, immutable')
-      .send(object.body);
+      .header('cache-control', 'public, max-age=31536000, immutable');
+    // Images stay inline. Anything else, such as a PDF, downloads, so a document never
+    // runs scripts or opens links on the API origin (#273).
+    if (!object.contentType.startsWith('image/')) {
+      reply.header('content-disposition', `attachment; filename="${safeDownloadName(key)}"`);
+    }
+    return reply.send(object.body);
   });
 
   app.setErrorHandler((err, req, reply) => {

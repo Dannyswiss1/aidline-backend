@@ -528,3 +528,20 @@ describe('proof upload form limits', () => {
     expect(res.statusCode).not.toBe(201);
   });
 });
+
+describe('uploaded file downloads', () => {
+  it('serves a PDF as an attachment with a safe file name', async () => {
+    await app.storage.put('proofs/dl-test/evil name.pdf', Buffer.from('%PDF-1.4 test'), 'application/pdf');
+    const res = await app.inject({ method: 'GET', url: '/uploads/proofs/dl-test/evil%20name.pdf' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('application/pdf');
+    expect(res.headers['content-disposition']).toBe('attachment; filename="evil_name.pdf"');
+  });
+
+  it('keeps images inline', async () => {
+    await app.storage.put('proofs/dl-test/photo.png', MAGIC['image/png'], 'image/png');
+    const res = await app.inject({ method: 'GET', url: '/uploads/proofs/dl-test/photo.png' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-disposition']).toBeUndefined();
+  });
+});
