@@ -26,6 +26,7 @@ import { metaRoutes } from './routes/meta.js';
 import { metadataRoutes } from './routes/metadata.js';
 import { proofRoutes } from './routes/proofs.js';
 import { releaseRoutes } from './routes/releases.js';
+import { sponsorRoutes } from './routes/sponsors.js';
 import { verifierRoutes } from './routes/verifiers.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import type { VerifierStatsReader } from './stellar/contract.js';
@@ -280,6 +281,7 @@ export async function buildApp(
   await app.register(releaseRoutes);
   await app.register(verifierRoutes);
   await app.register(donorRoutes);
+  await app.register(sponsorRoutes);
   await app.register(alertRoutes);
   await app.register(webhookRoutes);
   await app.register(eventRoutes);
