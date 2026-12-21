@@ -1,5 +1,6 @@
 import type { Db } from '../db/pool.js';
 import { webhookDeliveries } from '../metrics.js';
+import { pruneOldWebhookDeliveries } from './deliveries.js';
 
 /**
  * Delivery worker for campaign webhooks. It runs on its own timer and only
@@ -11,6 +12,8 @@ const BASE_RETRY_MS = 1000;
 const MAX_RETRY_MS = 5 * 60_000;
 const BATCH_SIZE = 50;
 const REQUEST_TIMEOUT_MS = 5000;
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_RETRY_MS = 5 * 60 * 1000;
 
 export interface DeliveryLogger {
   info(msg: string, ...args: unknown[]): void;
@@ -161,8 +164,10 @@ export function startWebhookDispatcher(
   log: DeliveryLogger,
   maxAttempts: number,
   pollMs: number,
+  retentionDays: number,
   send: SendFn = httpSend,
 ): NodeJS.Timeout {
+  let nextCleanupAt = 0;
   const tick = async () => {
     try {
       const result = await processDueDeliveries(db, send, log, maxAttempts);
@@ -170,6 +175,16 @@ export function startWebhookDispatcher(
         log.info(
           `webhook batch: ${result.delivered} delivered, ${result.retried} retried, ${result.failed} failed`,
         );
+      }
+      if (Date.now() >= nextCleanupAt) {
+        try {
+          const removed = await pruneOldWebhookDeliveries(db, retentionDays);
+          if (removed) log.info(`pruned ${removed} expired webhook delivery record(s)`);
+          nextCleanupAt = Date.now() + CLEANUP_INTERVAL_MS;
+        } catch (err) {
+          nextCleanupAt = Date.now() + CLEANUP_RETRY_MS;
+          log.error({ err }, 'webhook delivery cleanup failed; will retry');
+        }
       }
     } catch (err) {
       log.error({ err }, 'webhook dispatcher tick failed; will retry');

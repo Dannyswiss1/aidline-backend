@@ -173,6 +173,7 @@ async function main() {
     app.log.child({ module: 'webhooks' }),
     config.WEBHOOK_MAX_ATTEMPTS,
     config.WEBHOOK_POLL_MS,
+    config.WEBHOOK_DELIVERY_RETENTION_DAYS,
   );
 
   const shutdown = async () => {
