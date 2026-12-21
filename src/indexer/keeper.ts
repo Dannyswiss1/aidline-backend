@@ -1,7 +1,7 @@
 import type { Db } from '../db/pool.js';
 import type { ContractTtlExtender } from '../stellar/contract.js';
 import { BASE_FEE } from '@stellar/stellar-sdk';
-import { keeperBumps } from '../metrics.js';
+import { keeperBumps, recordJobFailure, recordJobSuccess } from '../metrics.js';
 
 /**
  * #22: keeps long running campaigns from falling out of contract storage.
@@ -101,7 +101,9 @@ export function startTtlKeeperScheduler(
   const run = async () => {
     try {
       await bumpExpiringCampaignTtls(db, extender, log, opts);
+      recordJobSuccess('ttl_keeper');
     } catch (err) {
+      recordJobFailure('ttl_keeper');
       log.error({ err }, 'keeper: TTL sweep failed');
     }
   };
