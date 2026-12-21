@@ -12,7 +12,7 @@ import { startTtlKeeperScheduler } from './indexer/keeper.js';
 import { startDailySnapshotScheduler } from './indexer/stats.js';
 import { startGdacsScheduler } from './jobs/gdacs.js';
 import { AidlineContract } from './stellar/contract.js';
-import { startWebhookDispatcher } from './webhooks/dispatcher.js';
+import { createHttpSend, startWebhookDispatcher } from './webhooks/dispatcher.js';
 
 const config = loadConfig();
 
@@ -160,7 +160,7 @@ async function main() {
 
   const statsTimer = startDailySnapshotScheduler(db, app.log.child({ module: 'stats' }));
 
-  const gdacsTimer = config.GDACS_ENABLED
+  const gdacsScheduler = config.GDACS_ENABLED
     ? startGdacsScheduler(
         db,
         config.GDACS_FEED_URL,
@@ -173,13 +173,15 @@ async function main() {
     app.log.child({ module: 'webhooks' }),
     config.WEBHOOK_MAX_ATTEMPTS,
     config.WEBHOOK_POLL_MS,
+    createHttpSend({ allowPrivate: config.WEBHOOK_ALLOW_PRIVATE_URLS }),
+    config.WEBHOOK_DELIVERY_RETENTION_DAYS,
   );
 
   const shutdown = async () => {
     indexer?.stop();
     if (keeperTimer) clearInterval(keeperTimer);
     clearInterval(statsTimer);
-    if (gdacsTimer) clearInterval(gdacsTimer);
+    gdacsScheduler?.stop();
     clearInterval(webhookTimer);
     await app.close();
     await db.end();

@@ -152,6 +152,7 @@ Returns `{ items, total }`. Each item:
   "metadataUri": "http://.../metadata/<id>",
   "createdAt": "...",
   "donorCount": 1,
+  "refundCount": 0,
   "metadata": {
     "title": "...",
     "summary": "...",
@@ -163,6 +164,8 @@ Returns `{ items, total }`. Each item:
 ```
 
 `expired` is computed: an active campaign whose deadline has passed. Donors can claim refunds from it.
+
+`donorCount` is the number of distinct donors who gave to the campaign. `refundCount` is the number of distinct donors who have reclaimed a refund from it, so a client can show refund progress after a cancellation. Both are on the list and on `GET /campaigns/:id`.
 
 ### `GET /campaigns/:id`
 
@@ -472,6 +475,12 @@ A CSV file of one donor's donations and refunds, oldest first. It uses the same 
 `type` is `donation` or `refund`. `campaignTitle` is empty when the campaign has no metadata. A donor with no history gets the header row only.
 
 **Errors**: `400 validation_error` when the address is not a valid Stellar account.
+
+## Sponsors
+
+### `GET /sponsors/:address`
+
+Everything a sponsor has put into sponsor pools, per campaign. `deposited` is the sum of pool deposits, `matched` the sum of amounts matched from those pools, and `returned` the sum of deposits handed back. Amounts are numeric strings. `totals` adds the pools up. Unknown addresses return zero totals and an empty `pools` array.
 
 ## Events
 

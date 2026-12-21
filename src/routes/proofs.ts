@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { verifySignedRequest } from '../lib/auth.js';
 import { notFound, writeRateLimits } from '../lib/http.js';
+import { dateTime, documentRoute, errorResponse, proofFile } from '../lib/openapi.js';
 import { createThumbnail } from '../lib/images.js';
 import { detectMimeType, HEADER_BYTES } from '../lib/magic.js';
 
@@ -36,6 +37,9 @@ function displayName(raw: string, position: number, extension: string): string {
     .trim();
   return cleaned || `file-${position + 1}${extension}`;
 }
+
+/** The proof form sends three text fields. Anything beyond this is rejected (#272). */
+const MAX_FORM_FIELDS = 10;
 
 const fields = z.object({
   campaignId: z.coerce.bigint().nonnegative(),
@@ -100,7 +104,30 @@ function toPublicFile(file: Partial<StoredFile>, base: string) {
  * verifier (see lib/auth.ts). It is off by default until the frontend signs uploads.
  */
 export async function proofRoutes(app: FastifyInstance) {
-  app.post('/proofs', { config: { rateLimit: writeRateLimits.proofs } }, async (req, reply) => {
+  const proofUploadOptions = {
+    config: { rateLimit: writeRateLimits.proofs },
+    ...documentRoute({
+      tag: 'proofs',
+      summary: 'Upload the evidence for one milestone',
+      description:
+        'A multipart form with campaignId, milestoneIndex, note and up to five JPEG, PNG, WebP or PDF files. With REQUIRE_SIGNED_WRITES on, the request must be signed by the campaign verifier.',
+      response: {
+        201: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            uri: { type: 'string' },
+            files: { type: 'array', items: proofFile },
+          },
+        },
+        400: errorResponse('A field or file is missing or invalid'),
+        403: errorResponse('Not signed by the campaign verifier, or signed for another campaign'),
+        409: errorResponse('The milestone already has the maximum number of proofs'),
+      },
+    }),
+  };
+
+  app.post('/proofs', proofUploadOptions, async (req, reply) => {
     let signer: string | null = null;
     let signedCampaign: string | null = null;
     if (app.config.REQUIRE_SIGNED_WRITES) {
@@ -114,6 +141,7 @@ export async function proofRoutes(app: FastifyInstance) {
 
     const id = randomUUID();
     const raw: Record<string, string> = {};
+    let fieldCount = 0;
     const files: StoredFile[] = [];
     // Keys written by this request. Whatever is still listed when it ends is removed.
     const written: string[] = [];
@@ -121,6 +149,14 @@ export async function proofRoutes(app: FastifyInstance) {
     try {
       for await (const part of req.parts()) {
         if (part.type === 'field') {
+          const truncated = part as { fieldnameTruncated?: boolean; valueTruncated?: boolean };
+          if (truncated.fieldnameTruncated || truncated.valueTruncated || fieldCount >= MAX_FORM_FIELDS) {
+            return reply.code(400).send({
+              error: 'invalid_field',
+              message: `Form may have up to ${MAX_FORM_FIELDS} fields, each within the size limit`,
+            });
+          }
+          fieldCount += 1;
           raw[part.fieldname] = String(part.value);
           continue;
         }
@@ -224,7 +260,28 @@ export async function proofRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get('/proofs/:id', async (req, reply) => {
+  const proofDocs = documentRoute({
+    tag: 'proofs',
+    summary: 'One proof, with its files',
+    params: z.object({ id: z.uuid() }),
+    response: {
+      200: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          campaignId: { type: 'string' },
+          milestoneIndex: { type: 'integer' },
+          note: { type: 'string' },
+          files: { type: 'array', items: proofFile },
+          createdAt: dateTime,
+        },
+      },
+      400: errorResponse('The id is not a UUID'),
+      404: errorResponse('The proof does not exist'),
+    },
+  });
+
+  app.get('/proofs/:id', proofDocs, async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { rows } = await app.db.query<{ files: Partial<StoredFile>[] | string }>(
       `SELECT id, campaign_id AS "campaignId", milestone_index AS "milestoneIndex", note, files,

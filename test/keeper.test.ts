@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 import type { Db } from '../src/db/pool.js';
 import {
@@ -29,14 +29,54 @@ function extender(failFor?: bigint) {
   return { extendCampaignTtl: extend } satisfies ContractTtlExtender;
 }
 
-async function seedCampaign(id: string, status: string, created: number, extended: number | null) {
+const PAST = '2000-01-01T00:00:00Z';
+const FUTURE = '2999-01-01T00:00:00Z';
+
+interface SeedOptions {
+  deadline?: 'past' | 'future';
+  raised?: string;
+  released?: string;
+}
+
+async function seedCampaign(
+  id: string,
+  status: string,
+  created: number,
+  extended: number | null,
+  { deadline = 'future', raised = '0', released = '0' }: SeedOptions = {},
+) {
   await db.query(
     `INSERT INTO campaigns
        (id, creator, beneficiary, verifier, kind, metadata_uri, goal, deadline, milestones,
-        status, created_ledger, created_at, ttl_extended_ledger)
-     VALUES ($1, $2, $2, $2, 'emergency', 'ipfs://x', '1000', now(), '{}', $3, $4, now(), $5)`,
-    [id, account(), status, created, extended],
+        status, created_ledger, created_at, ttl_extended_ledger, raised, released)
+     VALUES ($1, $2, $2, $2, 'emergency', 'ipfs://x', '1000', $3, '{}', $4, $5, now(), $6, $7, $8)`,
+    [
+      id,
+      account(),
+      deadline === 'past' ? PAST : FUTURE,
+      status,
+      created,
+      extended,
+      raised,
+      released,
+    ],
   );
+}
+
+let refundSeq = 0;
+
+async function seedRefund(campaignId: string, amount: string) {
+  refundSeq += 1;
+  await db.query(
+    `INSERT INTO refunds (event_id, campaign_id, donor, amount, ledger, tx_hash, created_at)
+     VALUES ($1, $2, $3, $4, 99000, 'tx', now())`,
+    [`refund-${refundSeq}`, campaignId, account(), amount],
+  );
+}
+
+/** The campaign ids the keeper tried to extend, as strings. */
+function extendedIds(ext: { extendCampaignTtl: Mock<(id: bigint) => Promise<void>> }) {
+  return ext.extendCampaignTtl.mock.calls.map(([id]) => id.toString());
 }
 
 describe('campaign TTL keeper', () => {
@@ -74,6 +114,49 @@ describe('campaign TTL keeper', () => {
       ['1'],
     );
     expect(rows[0]?.ttl_extended_ledger).toBe(100_000);
+  });
+
+  // #240: every status is covered. A live campaign is always kept alive. A cancelled or
+  // expired one is kept alive only while it still has refundable money. A completed one never is.
+  it('keeps a live active campaign alive whatever it holds', async () => {
+    await seedCampaign('1', 'active', 99_000, null, { raised: '0' });
+    const ext = extender();
+
+    await bumpExpiringCampaignTtls(db, ext, log(), opts);
+
+    expect(extendedIds(ext)).toEqual(['1']);
+  });
+
+  it('keeps a cancelled campaign alive only while donors can still be refunded', async () => {
+    await seedCampaign('1', 'cancelled', 99_000, null, { raised: '1000' });
+    await seedRefund('1', '400');
+    await seedCampaign('2', 'cancelled', 99_000, null, { raised: '1000' });
+    await seedRefund('2', '1000');
+    await seedCampaign('3', 'cancelled', 99_000, null, { raised: '0' });
+    const ext = extender();
+
+    await bumpExpiringCampaignTtls(db, ext, log(), opts);
+
+    expect(extendedIds(ext)).toEqual(['1']);
+  });
+
+  it('keeps an expired campaign alive only while refunds remain', async () => {
+    await seedCampaign('1', 'active', 99_000, null, { deadline: 'past', raised: '500' });
+    await seedCampaign('2', 'active', 99_000, null, { deadline: 'past', raised: '500' });
+    await seedRefund('2', '500');
+    const ext = extender();
+
+    await bumpExpiringCampaignTtls(db, ext, log(), opts);
+
+    expect(extendedIds(ext)).toEqual(['1']);
+  });
+
+  it('never extends a completed campaign, even with money on it', async () => {
+    await seedCampaign('1', 'completed', 99_000, null, { raised: '1000' });
+    const ext = extender();
+
+    expect(await bumpExpiringCampaignTtls(db, ext, log(), opts)).toBe(0);
+    expect(ext.extendCampaignTtl).not.toHaveBeenCalled();
   });
 
   it('skips the sweep until the indexer has seen a ledger', async () => {
