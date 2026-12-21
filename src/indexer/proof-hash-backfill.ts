@@ -80,7 +80,9 @@ async function main() {
   await migrate(db);
   try {
     const { hashed, missing } = await backfillProofHashes(db, createStorage(config));
-    console.log(`Recorded ${hashed} proof file hash(es). ${missing} file(s) were not found in storage.`);
+    console.log(
+      `Recorded ${hashed} proof file hash(es). ${missing} file(s) were not found in storage.`,
+    );
   } finally {
     await db.end();
   }

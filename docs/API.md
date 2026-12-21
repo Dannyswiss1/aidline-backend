@@ -47,7 +47,10 @@ Liveness probe: `200 { "ok": true }` while the process is running. It does not t
 Readiness probe for load balancers and orchestrators.
 
 ```json
-{ "ready": true, "checks": { "database": "ok", "indexer": "ok", "storage": "ok", "contract": "ok" } }
+{
+  "ready": true,
+  "checks": { "database": "ok", "indexer": "ok", "storage": "ok", "contract": "ok" }
+}
 ```
 
 Returns `503` when the database cannot be reached (`checks.database` is `unavailable`), when the configured contract is paused (`checks.contract` is `paused`), or when the indexer is enabled but has not written in the last 60 seconds (`checks.indexer` is `not_synced`, `stale` or `unavailable`). The contract check is `unavailable` if its state cannot be read. `checks.storage` is `unavailable` when the proof storage driver cannot be reached: an unreadable local upload directory, or an S3 endpoint that fails the signed read. Storage is checked whether or not the indexer is enabled. When the indexer is disabled (`INDEXER_ENABLED=false` or no `AIDLINE_CONTRACT_ID`), the indexer check is skipped.
@@ -561,11 +564,11 @@ Body `{ "url": "https://example.org/hook", "eventTypes": ["donation", "milestone
 
 Returns `{ items: [{ id, campaignId, eventTypes, createdAt }] }`. URLs are never included in the response. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` matching the campaign id; the signer must be the campaign creator.
 
-| Status | body `error`   | Condition                                               |
-| ------ | -------------- | ------------------------------------------------------- |
-| 401    | `unauthorized` | Missing, expired, invalid or replayed signature         |
+| Status | body `error`   | Condition                                                   |
+| ------ | -------------- | ----------------------------------------------------------- |
+| 401    | `unauthorized` | Missing, expired, invalid or replayed signature             |
 | 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch |
-| 404    | `not_found`    | Campaign does not exist                                 |
+| 404    | `not_found`    | Campaign does not exist                                     |
 
 ### `DELETE /webhooks/:id`
 
@@ -575,11 +578,11 @@ Unsubscribes and removes pending deliveries. Returns `204`.
 
 Returns `{ items: [...] }` with `status`, `attempts`, `nextAttemptAt`, `lastError`, `payload` and `createdAt`, for debugging a receiver. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` set to the subscription's campaign id; the signer must be the campaign creator.
 
-| Status | body `error`   | Condition                                                        |
-| ------ | -------------- | ---------------------------------------------------------------- |
-| 401    | `unauthorized` | Missing, expired, invalid or replayed signature                  |
-| 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch      |
-| 404    | `not_found`    | Subscription does not exist                                      |
+| Status | body `error`   | Condition                                                   |
+| ------ | -------------- | ----------------------------------------------------------- |
+| 401    | `unauthorized` | Missing, expired, invalid or replayed signature             |
+| 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch |
+| 404    | `not_found`    | Subscription does not exist                                 |
 
 The POST body for a delivery:
 

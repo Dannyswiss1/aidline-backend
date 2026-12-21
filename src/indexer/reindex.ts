@@ -19,7 +19,8 @@ export function reindexCampaigns(opts: ReindexOptions): Promise<number> {
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  if (!config.AIDLINE_CONTRACT_ID) throw new Error('AIDLINE_CONTRACT_ID is required for reindexing');
+  if (!config.AIDLINE_CONTRACT_ID)
+    throw new Error('AIDLINE_CONTRACT_ID is required for reindexing');
   const db = createPool(config.DATABASE_URL, { max: config.DATABASE_POOL_MAX });
   await migrate(db);
   const server = new rpc.Server(config.AIDLINE_RPC_URL, {

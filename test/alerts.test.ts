@@ -117,9 +117,9 @@ describe('GDACS alerts', () => {
     expect(
       (await app.inject({ url: '/alerts?country=Bangladesh&eventType=cyclone' })).json().items,
     ).toHaveLength(0);
-    expect(
-      (await app.inject({ url: '/alerts?eventType=not-a-type' })).json().items,
-    ).toHaveLength(0);
+    expect((await app.inject({ url: '/alerts?eventType=not-a-type' })).json().items).toHaveLength(
+      0,
+    );
   });
 
   it('rejects metadata linked to an unknown alert', async () => {

@@ -150,7 +150,11 @@ export async function proofRoutes(app: FastifyInstance) {
       for await (const part of req.parts()) {
         if (part.type === 'field') {
           const truncated = part as { fieldnameTruncated?: boolean; valueTruncated?: boolean };
-          if (truncated.fieldnameTruncated || truncated.valueTruncated || fieldCount >= MAX_FORM_FIELDS) {
+          if (
+            truncated.fieldnameTruncated ||
+            truncated.valueTruncated ||
+            fieldCount >= MAX_FORM_FIELDS
+          ) {
             return reply.code(400).send({
               error: 'invalid_field',
               message: `Form may have up to ${MAX_FORM_FIELDS} fields, each within the size limit`,

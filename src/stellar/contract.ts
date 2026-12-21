@@ -129,9 +129,7 @@ export class AidlineContract implements ContractReader, ContractTtlExtender, Ver
       .setTimeout(30)
       .build();
 
-    const sim = await timeRpcCall('simulateTransaction', () =>
-      this.server.simulateTransaction(tx),
-    );
+    const sim = await timeRpcCall('simulateTransaction', () => this.server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`${method} failed: ${sim.error}`);
     }

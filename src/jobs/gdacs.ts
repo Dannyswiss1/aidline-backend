@@ -203,7 +203,8 @@ export function startGdacsScheduler(
       recordJobFailure('gdacs');
       failures += 1;
       // Only the first failure of an outage is logged; later polls stay quiet until recovery.
-      if (failures === 1) log.error({ err }, 'GDACS poll failed; backing off until the feed recovers');
+      if (failures === 1)
+        log.error({ err }, 'GDACS poll failed; backing off until the feed recovers');
     }
     schedule(nextGdacsDelay(pollMs, failures, maxBackoffMs));
   };

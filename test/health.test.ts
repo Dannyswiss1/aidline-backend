@@ -58,10 +58,9 @@ describe('liveness and readiness', () => {
   });
 
   it('reports a paused contract in health, config and readiness', async () => {
-    await db.query(
-      'INSERT INTO contract_state (contract_id, paused) VALUES ($1, true)',
-      [config.AIDLINE_CONTRACT_ID],
-    );
+    await db.query('INSERT INTO contract_state (contract_id, paused) VALUES ($1, true)', [
+      config.AIDLINE_CONTRACT_ID,
+    ]);
 
     const health = await app.inject({ url: '/health' });
     expect(health.json().paused).toBe(true);

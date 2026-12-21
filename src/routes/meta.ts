@@ -29,10 +29,9 @@ async function getContractState(app: FastifyInstance) {
     paused: boolean;
     wasm_hash: string | null;
     schema_version: number | null;
-  }>(
-    'SELECT paused, wasm_hash, schema_version FROM contract_state WHERE contract_id = $1',
-    [app.config.AIDLINE_CONTRACT_ID],
-  );
+  }>('SELECT paused, wasm_hash, schema_version FROM contract_state WHERE contract_id = $1', [
+    app.config.AIDLINE_CONTRACT_ID,
+  ]);
   return rows[0] ?? { paused: false, wasm_hash: null, schema_version: null };
 }
 

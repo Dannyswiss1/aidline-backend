@@ -29,10 +29,10 @@ Only the campaign creator can subscribe (#251). Send the wallet signature header
 
 The dispatcher sends a `POST` with a JSON body and these fixed headers:
 
-| Header            | Value                 |
-| ----------------- | --------------------- |
-| `Content-Type`    | `application/json`    |
-| `User-Agent`      | `aidline-webhook/1.0` |
+| Header            | Value                              |
+| ----------------- | ---------------------------------- |
+| `Content-Type`    | `application/json`                 |
+| `User-Agent`      | `aidline-webhook/1.0`              |
 | `X-Aidline-Event` | The event type in the request body |
 
 The `X-Aidline-Event` value matches the payload's `event` field and can be used to route requests.
@@ -68,7 +68,7 @@ The `X-Aidline-Event` value matches the payload's `event` field and can be used 
 
 | Field            | Type   | Description                                                                                     |
 | ---------------- | ------ | ----------------------------------------------------------------------------------------------- |
-| `event`          | string | `"milestone_released"` for this payload                                                        |
+| `event`          | string | `"milestone_released"` for this payload                                                         |
 | `eventId`        | string | On-chain event id. Unique per delivery; use it to deduplicate                                   |
 | `campaignId`     | string | Numeric campaign id as a decimal string                                                         |
 | `milestoneIndex` | number | Zero-based index of the released milestone                                                      |
@@ -83,11 +83,11 @@ The `X-Aidline-Event` value matches the payload's `event` field and can be used 
 
 The other event payloads are:
 
-| `event`          | Additional fields                  |
-| ---------------- | ---------------------------------- |
-| `donation`       | `donor`, `amount`, `donatedAt`     |
-| `cancellation`   | `cancelledAt`                      |
-| `refund`         | `donor`, `amount`, `refundedAt`    |
+| `event`        | Additional fields               |
+| -------------- | ------------------------------- |
+| `donation`     | `donor`, `amount`, `donatedAt`  |
+| `cancellation` | `cancelledAt`                   |
+| `refund`       | `donor`, `amount`, `refundedAt` |
 
 Each also includes `eventId`, `campaignId` and `txHash`. Amounts are stroop strings.
 

@@ -45,7 +45,8 @@ async function main(): Promise<void> {
     const flag = process.argv.indexOf('--prune-older-than-days');
     if (flag !== -1) {
       const days = Number(process.argv[flag + 1]);
-      if (!Number.isFinite(days) || days < 0) throw new Error('--prune-older-than-days needs a number of days');
+      if (!Number.isFinite(days) || days < 0)
+        throw new Error('--prune-older-than-days needs a number of days');
       console.log(`pruned ${await pruneUnknownEvents(db, days)} unknown event(s)`);
     }
     console.table(await countUnknownEvents(db));

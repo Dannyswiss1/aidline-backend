@@ -180,8 +180,7 @@ export const events = {
         nativeToScVal(proofUri, { type: 'string' }),
       ]),
     ),
-  cancelled: (id: bigint) =>
-    rawEvent([sym('canceled'), u64(id)], xdr.ScVal.scvVec([])),
+  cancelled: (id: bigint) => rawEvent([sym('canceled'), u64(id)], xdr.ScVal.scvVec([])),
   refunded: (id: bigint, donor: string, amount: bigint) =>
     rawEvent(
       [sym('refunded'), u64(id), addr(donor)],
@@ -200,9 +199,6 @@ export const events = {
   migrated: (from: number, to: number) =>
     rawEvent(
       [sym('migrated')],
-      xdr.ScVal.scvVec([
-        nativeToScVal(from, { type: 'u32' }),
-        nativeToScVal(to, { type: 'u32' }),
-      ]),
+      xdr.ScVal.scvVec([nativeToScVal(from, { type: 'u32' }), nativeToScVal(to, { type: 'u32' })]),
     ),
 };

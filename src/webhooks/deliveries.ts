@@ -27,13 +27,7 @@ export async function enqueueCampaignWebhook(
      FROM webhook_subscriptions s
      WHERE s.campaign_id = $1 AND $5 = ANY(s.event_types)
      ON CONFLICT (subscription_id, event_id) DO NOTHING`,
-    [
-      campaignId.toString(),
-      eventId,
-      campaignId.toString(),
-      JSON.stringify(payload),
-      eventType,
-    ],
+    [campaignId.toString(), eventId, campaignId.toString(), JSON.stringify(payload), eventType],
   );
 }
 

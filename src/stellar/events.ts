@@ -127,20 +127,16 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
       const feeValue =
         releaseValues && !legacyRelease
           ? releaseValues[1]
-          : (data as Record<string, unknown>).fee ?? 0n;
+          : ((data as Record<string, unknown>).fee ?? 0n);
       return {
         ...base,
         type: 'milestone_released',
         campaignId: BigInt(topics[1]),
         index: topics[0] === 'released' ? Number(topics[2]) : Number(data.index),
-        amount: BigInt(
-          (topics[0] === 'released' ? releaseValues?.[0] : data.amount) as bigint,
-        ),
+        amount: BigInt((topics[0] === 'released' ? releaseValues?.[0] : data.amount) as bigint),
         fee: BigInt(feeValue as bigint),
         proofUri: String(
-          topics[0] === 'released'
-            ? releaseValues?.[legacyRelease ? 1 : 3]
-            : data.proof_uri,
+          topics[0] === 'released' ? releaseValues?.[legacyRelease ? 1 : 3] : data.proof_uri,
         ),
       };
     }
