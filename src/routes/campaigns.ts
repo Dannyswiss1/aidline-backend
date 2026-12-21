@@ -100,6 +100,7 @@ const CAMPAIGN_COLUMNS = `
   c.goal, c.raised, c.released, c.milestones, c.milestones_released AS "milestonesReleased",
   c.deadline, c.metadata_uri AS "metadataUri", c.created_at AS "createdAt",
   COALESCE(dc.donor_count, 0) AS "donorCount",
+  COALESCE(rc.refund_count, 0) AS "refundCount",
   CASE WHEN m.id IS NULL THEN NULL ELSE json_build_object(
     'title', m.title, 'summary', m.summary, 'location', m.location, 'organizer', m.organizer,
     'category', m.category, 'imageUrl', m.image_url
@@ -111,6 +112,17 @@ const DONOR_COUNTS_JOIN = `
     FROM donations
     GROUP BY campaign_id
   ) dc ON dc.campaign_id = c.id`;
+
+/**
+ * #231: distinct donors who have reclaimed a refund. With donorCount this shows refund progress
+ * after a cancellation.
+ */
+const REFUND_COUNTS_JOIN = `
+  LEFT JOIN (
+    SELECT campaign_id, count(DISTINCT donor)::int AS refund_count
+    FROM refunds
+    GROUP BY campaign_id
+  ) rc ON rc.campaign_id = c.id`;
 
 const CSV_HEADERS = [
   'type',
@@ -230,6 +242,7 @@ export async function campaignRoutes(app: FastifyInstance) {
        FROM campaigns c
        LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
        ${DONOR_COUNTS_JOIN}
+       ${REFUND_COUNTS_JOIN}
        ${whereSql}
        ORDER BY ${orderBy}
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -250,6 +263,7 @@ export async function campaignRoutes(app: FastifyInstance) {
        FROM campaigns c
        LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
        ${DONOR_COUNTS_JOIN}
+       ${REFUND_COUNTS_JOIN}
        WHERE c.id = $1`,
         [id.toString()],
       );

@@ -34,6 +34,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Text responses (JSON, CSV) are gzip compressed when the client sends `Accept-Encoding: gzip` (#136)
 - `GET /verifiers/:address` includes `contractStats`, the verifier's track record from the contract's `verifier_stats`, cached for 30 seconds and left out when the read fails (#289)
 - `GET /campaigns?matching=true` lists campaigns with an active sponsor pool, and `matching=false` those without (#290)
+- `refundCount` on campaigns, the number of distinct donors who have reclaimed a refund, next to `donorCount` (#231)
 
 ### Fixed
 
