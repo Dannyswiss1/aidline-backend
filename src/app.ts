@@ -20,11 +20,12 @@ import { notFound } from './lib/http.js';
 import { registerMetrics } from './metrics.js';
 import { alertRoutes } from './routes/alerts.js';
 import { campaignRoutes } from './routes/campaigns.js';
-import { donorRoutes } from './routes/donors.js';
+import { donorRoutes, receiptRoutes } from './routes/donors.js';
 import { eventRoutes } from './routes/events.js';
 import { metaRoutes } from './routes/meta.js';
 import { metadataRoutes } from './routes/metadata.js';
 import { proofRoutes } from './routes/proofs.js';
+import { coverRoutes } from './routes/covers.js';
 import { releaseRoutes } from './routes/releases.js';
 import { sponsorRoutes } from './routes/sponsors.js';
 import { verifierRoutes } from './routes/verifiers.js';
@@ -181,8 +182,10 @@ export async function buildApp(
         { name: 'metadata', description: 'Off-chain campaign metadata' },
         { name: 'releases', description: 'Milestone payout history' },
         { name: 'proofs', description: 'Verifier evidence uploads' },
+        { name: 'covers', description: 'Campaign cover photo uploads' },
         { name: 'verifiers', description: 'Verifier profiles and applications' },
         { name: 'donors', description: 'Donor profiles and donation history' },
+        { name: 'receipts', description: 'Donation receipts by transaction hash' },
         { name: 'alerts', description: 'Recent GDACS disaster alerts' },
         { name: 'webhooks', description: 'Milestone release webhook subscriptions' },
         {
@@ -293,9 +296,11 @@ export async function buildApp(
   await app.register(campaignRoutes);
   await app.register(metadataRoutes);
   await app.register(proofRoutes);
+  await app.register(coverRoutes);
   await app.register(releaseRoutes);
   await app.register(verifierRoutes);
   await app.register(donorRoutes);
+  await app.register(receiptRoutes);
   await app.register(sponsorRoutes);
   await app.register(alertRoutes);
   await app.register(webhookRoutes);
