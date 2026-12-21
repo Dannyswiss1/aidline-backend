@@ -4,7 +4,13 @@ Soroban contract entries expire after a fixed number of ledgers. The TTL keeper 
 
 ## How it works
 
-Each campaign has a `created_ledger` and a `ttl_extended_ledger` column. On every sweep the keeper reads the current ledger from `indexer_state`, then finds active campaigns whose most recent anchor ledger (`COALESCE(ttl_extended_ledger, created_ledger)`) is old enough that the campaign could expire within the threshold window. For each such campaign it submits a real on-chain transaction calling `extend_campaign_ttl`, then records the new anchor ledger so the campaign is not touched again until the next window opens.
+Each campaign has a `created_ledger` and a `ttl_extended_ledger` column. On every sweep the keeper reads the current ledger from `indexer_state`, then finds campaigns whose most recent anchor ledger (`COALESCE(ttl_extended_ledger, created_ledger)`) is old enough that the campaign could expire within the threshold window. Which campaigns qualify depends on their status:
+
+- An active campaign that has not reached its deadline is always extended.
+- A cancelled campaign, or an active campaign past its deadline (shown as `expired` by the API), is extended only while donors can still reclaim money. Its refundable balance is `raised - released - refunds`, the same escrow formula [API.md](API.md) gives for the platform totals. Once that balance reaches zero the keeper stops extending it, so its storage can expire.
+- A completed campaign is never extended.
+
+For each such campaign it submits a real on-chain transaction calling `extend_campaign_ttl`, then records the new anchor ledger so the campaign is not touched again until the next window opens.
 
 Three settings control the cadence:
 

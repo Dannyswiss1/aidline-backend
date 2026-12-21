@@ -10,6 +10,10 @@ import type { Db } from '../src/db/pool.js';
 import { Indexer, type EventSource } from '../src/indexer/indexer.js';
 import type { ChainCampaign } from '../src/stellar/contract.js';
 import {
+  createHttpSend,
+  processDueDeliveries,
+  type SendResult,
+} from '../src/webhooks/dispatcher.js';
   httpSend,
   processDueDeliveries,
   type SendResult,
@@ -398,7 +402,8 @@ describe('webhook subscriptions', () => {
       });
       expect(sub.statusCode).toBe(201);
       await indexRelease(chainCampaign({ id: 7n }));
-      const result = await processDueDeliveries(db, httpSend, log, 3);
+      const send = createHttpSend({ allowPrivate: true });
+      const result = await processDueDeliveries(db, send, log, 3);
       expect(result.delivered).toBe(1);
       expect(received).toHaveLength(1);
       expect(JSON.parse(received[0]?.body ?? '{}')).toMatchObject({

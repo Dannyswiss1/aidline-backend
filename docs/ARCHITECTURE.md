@@ -105,7 +105,7 @@ Every job runs on its own timer and catches its own errors, so one failing job n
 
 ### TTL keeper
 
-**What it does.** Soroban storage entries expire after a number of ledgers. The keeper in `src/indexer/keeper.ts` calls the contract's `extend_campaign_ttl` for active campaigns that are getting close to expiry, so long running campaigns stay readable. Key setup and tuning are in [KEEPER.md](KEEPER.md).
+**What it does.** Soroban storage entries expire after a number of ledgers. The keeper in `src/indexer/keeper.ts` calls the contract's `extend_campaign_ttl` for campaigns that are getting close to expiry, so long running campaigns stay readable. Active campaigns are always included. Cancelled and expired campaigns are included only while they still have money left for donors to reclaim. Key setup and tuning are in [KEEPER.md](KEEPER.md).
 
 **When it runs.** Only alongside the indexer, and only with a valid `AIDLINE_KEEPER_SECRET`. If the secret is missing the keeper is not started and a warning is logged at boot. It sweeps at boot and then every `KEEPER_INTERVAL_MS`. A campaign is due when `COALESCE(ttl_extended_ledger, created_ledger)` is at least `CAMPAIGN_TTL_LEDGERS - KEEPER_TTL_THRESHOLD_LEDGERS` ledgers behind the last ledger the indexer saw.
 

@@ -152,6 +152,7 @@ Returns `{ items, total }`. Each item:
   "metadataUri": "http://.../metadata/<id>",
   "createdAt": "...",
   "donorCount": 1,
+  "refundCount": 0,
   "metadata": {
     "title": "...",
     "summary": "...",
@@ -163,6 +164,8 @@ Returns `{ items, total }`. Each item:
 ```
 
 `expired` is computed: an active campaign whose deadline has passed. Donors can claim refunds from it.
+
+`donorCount` is the number of distinct donors who gave to the campaign. `refundCount` is the number of distinct donors who have reclaimed a refund from it, so a client can show refund progress after a cancellation. Both are on the list and on `GET /campaigns/:id`.
 
 ### `GET /campaigns/:id`
 

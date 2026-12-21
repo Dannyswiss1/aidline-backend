@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { documentRoute, errorResponse } from '../lib/openapi.js';
 import { formatSse, type StreamEvent, type Subscriber } from '../lib/stream.js';
 import { streamRefused } from '../metrics.js';
 
@@ -34,6 +35,18 @@ const query = z.object({
 });
 
 export async function eventRoutes(app: FastifyInstance) {
+  const eventsDocs = documentRoute({
+    tag: 'events',
+    summary: 'Server-Sent Events: donations, releases, refunds and campaign creations',
+    description:
+      'A text/event-stream. Each message id is the chain event id, so a client that reconnects with Last-Event-ID gets the events it missed. See docs/EVENTS_STREAM.md for the event shapes.',
+    querystring: query,
+    response: {
+      200: { type: 'string', description: 'A text/event-stream' },
+      503: errorResponse('Too many event streams are open. Retry after the Retry-After header'),
+    },
+  });
+
   /**
    * GET /events
    *
@@ -42,7 +55,7 @@ export async function eventRoutes(app: FastifyInstance) {
    * Each message's `id` is the chain event id. A client that reconnects with
    * `Last-Event-ID` first receives the events it missed, then live ones.
    */
-  app.get('/events', async (req, reply) => {
+  app.get('/events', eventsDocs, async (req, reply) => {
     const q = query.parse(req.query);
     const hub = app.streams;
 

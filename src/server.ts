@@ -12,7 +12,7 @@ import { startTtlKeeperScheduler } from './indexer/keeper.js';
 import { startDailySnapshotScheduler } from './indexer/stats.js';
 import { startGdacsScheduler } from './jobs/gdacs.js';
 import { AidlineContract } from './stellar/contract.js';
-import { startWebhookDispatcher } from './webhooks/dispatcher.js';
+import { createHttpSend, startWebhookDispatcher } from './webhooks/dispatcher.js';
 
 const config = loadConfig();
 
@@ -173,6 +173,7 @@ async function main() {
     app.log.child({ module: 'webhooks' }),
     config.WEBHOOK_MAX_ATTEMPTS,
     config.WEBHOOK_POLL_MS,
+    createHttpSend({ allowPrivate: config.WEBHOOK_ALLOW_PRIVATE_URLS }),
     config.WEBHOOK_DELIVERY_RETENTION_DAYS,
   );
 
