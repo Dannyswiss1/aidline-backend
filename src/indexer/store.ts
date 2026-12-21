@@ -18,12 +18,13 @@ export async function upsertCampaign(
 
   await client.query(
     `INSERT INTO campaigns (id, creator, beneficiary, verifier, kind, metadata_uri, metadata_id,
-       goal, deadline, milestones, milestones_released, raised, released, status,
+       goal, min_donation, deadline, milestones, milestones_released, raised, released, status,
        created_ledger, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9), $10, $11, $12, $13, $14, $15, $16)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), $11, $12, $13, $14, $15, $16, $17)
      ON CONFLICT (id) DO UPDATE SET
        verifier = EXCLUDED.verifier,
        metadata_id = COALESCE(campaigns.metadata_id, EXCLUDED.metadata_id),
+       min_donation = COALESCE(EXCLUDED.min_donation, campaigns.min_donation),
        milestones_released = EXCLUDED.milestones_released,
        raised = EXCLUDED.raised,
        released = EXCLUDED.released,
@@ -38,6 +39,7 @@ export async function upsertCampaign(
       c.metadataUri,
       rowCount ? metadataId : null,
       c.goal.toString(),
+      c.minDonation?.toString() ?? null,
       c.deadline.toString(),
       c.milestones.map((m) => m.toString()),
       c.milestonesReleased,
@@ -53,9 +55,12 @@ export async function upsertCampaign(
 export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise<void> {
   const common = [ev.eventId, ev.ledger, ev.txHash, ev.closedAt] as const;
 
-  await client.query(
+  const { rowCount } = await client.query(
     `INSERT INTO indexed_events (event_id, contract_id, event_type, ledger, tx_hash, payload, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (event_id) DO UPDATE
+     SET event_type = EXCLUDED.event_type, payload = EXCLUDED.payload
+     WHERE indexed_events.event_type = 'unknown'`,
     [
       ev.eventId,
       ev.contractId,
@@ -66,8 +71,46 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
       ev.closedAt,
     ],
   );
+  if (!rowCount) return;
 
   switch (ev.type) {
+    case 'token_allowlist_updated':
+      await client.query(
+        `INSERT INTO contract_tokens (contract_id, token_id, allowed, updated_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (contract_id, token_id) DO UPDATE
+         SET allowed = EXCLUDED.allowed, updated_at = EXCLUDED.updated_at`,
+        [ev.contractId, ev.token, ev.allowed, ev.closedAt],
+      );
+      return;
+    case 'contract_paused':
+    case 'contract_unpaused':
+      await client.query(
+        `INSERT INTO contract_state (contract_id, paused, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (contract_id) DO UPDATE
+         SET paused = EXCLUDED.paused, updated_at = EXCLUDED.updated_at`,
+        [ev.contractId, ev.type === 'contract_paused', ev.closedAt],
+      );
+      return;
+    case 'contract_upgraded':
+      await client.query(
+        `INSERT INTO contract_state (contract_id, wasm_hash, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (contract_id) DO UPDATE
+         SET wasm_hash = EXCLUDED.wasm_hash, updated_at = EXCLUDED.updated_at`,
+        [ev.contractId, ev.wasmHash, ev.closedAt],
+      );
+      return;
+    case 'contract_migrated':
+      await client.query(
+        `INSERT INTO contract_state (contract_id, schema_version, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (contract_id) DO UPDATE
+         SET schema_version = EXCLUDED.schema_version, updated_at = EXCLUDED.updated_at`,
+        [ev.contractId, ev.toVersion, ev.closedAt],
+      );
+      return;
     case 'sponsor_pool_deposited':
       await client.query(
         `INSERT INTO sponsor_pool_deposits
@@ -110,8 +153,15 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
       // The campaign row is written by upsertCampaign. Pin its creation time
       // to this event in case it was first seen through a later event.
       await client.query(
-        'UPDATE campaigns SET created_ledger = $2, created_at = $3, created_event_id = $4 WHERE id = $1',
-        [ev.campaignId.toString(), ev.ledger, ev.closedAt, ev.eventId],
+        `UPDATE campaigns SET created_ledger = $2, created_at = $3, created_event_id = $4,
+           min_donation = COALESCE($5::numeric, min_donation) WHERE id = $1`,
+        [
+          ev.campaignId.toString(),
+          ev.ledger,
+          ev.closedAt,
+          ev.eventId,
+          ev.minDonation?.toString() ?? null,
+        ],
       );
       return;
 

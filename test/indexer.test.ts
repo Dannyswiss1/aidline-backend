@@ -125,6 +125,52 @@ describe('Indexer', () => {
     expect((await db.query('SELECT active FROM verifiers')).rows[0].active).toBe(false);
   });
 
+  it('indexes contract lifecycle and token allowlist state for platform routes', async () => {
+    const chain = new FakeChain();
+    const campaign = chainCampaign({ id: 4n, minDonation: 250n });
+    chain.campaigns.set(campaign.id, campaign);
+    const token = account();
+    const wasmHash = 'ab'.repeat(32);
+    const allowEvent = events.tokenAllowlistUpdated(token, true);
+    chain.pages.push([
+      events.created(campaign.id, campaign.creator, 250n),
+      events.paused(),
+      allowEvent,
+      events.upgraded(wasmHash),
+      events.migrated(2, 3),
+    ]);
+
+    await indexerFor(chain).syncOnce();
+
+    const storedCampaign = await db.query<{ min_donation: string }>(
+      'SELECT min_donation FROM campaigns WHERE id = $1',
+      [campaign.id.toString()],
+    );
+    expect(storedCampaign.rows[0]?.min_donation).toBe('250');
+    const config = await app.inject({ url: '/config' });
+    expect(config.json()).toMatchObject({ paused: true, wasmHash, schemaVersion: 3 });
+    expect((await app.inject({ url: '/tokens' })).json()).toEqual({ items: [token] });
+    expect((await app.inject({ url: '/health' })).json()).toMatchObject({ paused: true });
+    expect((await app.inject({ url: '/ready' })).statusCode).toBe(503);
+
+    chain.pages.push([
+      events.unpaused(),
+      events.tokenAllowlistUpdated(token, false),
+      allowEvent,
+    ]);
+    await indexerFor(chain).syncOnce();
+
+    expect((await app.inject({ url: '/config' })).json()).toMatchObject({ paused: false });
+    expect((await app.inject({ url: '/tokens' })).json()).toEqual({ items: [] });
+    expect((await app.inject({ url: '/ready' })).statusCode).toBe(200);
+    expect(
+      (await db.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM indexed_events
+         WHERE event_type IN ('contract_paused', 'contract_unpaused', 'contract_upgraded', 'contract_migrated')`,
+      )).rows[0]?.count,
+    ).toBe(4);
+  });
+
   it('keeps the cursor moving and queues events for an unreadable campaign', async () => {
     const chain = new FakeChain();
     const good = chainCampaign({ id: 1n, raised: 7n });

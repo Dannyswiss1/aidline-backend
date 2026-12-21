@@ -37,8 +37,8 @@ export async function setupApp(env: Record<string, string> = {}, services: AppSe
 }
 
 export async function resetDb(db: Db) {
-  await db.query(`TRUNCATE pending_campaign_events, campaign_refresh_queue, donations, refunds, milestone_releases, proofs, campaigns,
-    campaign_metadata, verifiers, indexer_state, daily_stats_snapshots,
+  await db.query(`TRUNCATE pending_campaign_events, campaign_refresh_queue, contract_tokens, contract_state, donations, refunds, milestone_releases, proofs, campaigns,
+    campaign_metadata, verifiers, indexer_state, indexed_events, admin_changes, daily_stats_snapshots,
     webhook_deliveries, webhook_subscriptions, gdacs_alerts CASCADE`);
 }
 
@@ -107,6 +107,7 @@ export function chainCampaign(overrides: Partial<ChainCampaign> = {}): ChainCamp
     kind: 'emergency',
     metadataUri: 'ipfs://example',
     goal: 1000n,
+    minDonation: null,
     deadline: BigInt(Math.floor(Date.now() / 1000) + 30 * 86400),
     milestones: [300n, 300n, 400n],
     milestonesReleased: 0,
@@ -137,21 +138,24 @@ function rawEvent(topic: xdr.ScVal[], value: xdr.ScVal, ledger = 100): rpc.Api.E
     operationIndex: 0,
     inSuccessfulContractCall: true,
     txHash: `tx${seq}`.padEnd(64, '0'),
-    contractId: undefined,
+    contractId: CONTRACT_ID,
     topic,
     value,
   } as unknown as rpc.Api.EventResponse;
 }
 
 export const events = {
-  created: (id: bigint, creator: string) =>
+  created: (id: bigint, creator: string, minDonation = 0n) =>
     rawEvent(
       [sym('created'), u64(id)],
-      dataMap([
-        ['creator', addr(creator)],
-        ['deadline', u64(1n)],
-        ['goal', nativeToScVal(1000n, { type: 'i128' })],
-        ['kind', xdr.ScVal.scvVec([sym('Emergency')])],
+      xdr.ScVal.scvVec([
+        addr(creator),
+        addr(creator),
+        addr(creator),
+        xdr.ScVal.scvVec([sym('Emergency')]),
+        nativeToScVal(1000n, { type: 'i128' }),
+        u64(1n),
+        nativeToScVal(minDonation, { type: 'i128' }),
       ]),
     ),
   donated: (id: bigint, donor: string, amount: bigint) =>
@@ -173,4 +177,18 @@ export const events = {
     rawEvent([sym('vf_reass'), u64(id)], xdr.ScVal.scvVec([addr(oldVerifier), addr(newVerifier)])),
   verifier: (verifier: string, active: boolean) =>
     rawEvent([sym('verifier'), addr(verifier)], xdr.ScVal.scvBool(active)),
+  tokenAllowlistUpdated: (token: string, allowed: boolean) =>
+    rawEvent([sym('tok_allow'), addr(token)], xdr.ScVal.scvBool(allowed)),
+  paused: () => rawEvent([sym('paused'), addr(account())], xdr.ScVal.scvVec([])),
+  unpaused: () => rawEvent([sym('unpaused'), addr(account())], xdr.ScVal.scvVec([])),
+  upgraded: (hash: string) =>
+    rawEvent([sym('upgraded')], xdr.ScVal.scvBytes(Buffer.from(hash, 'hex'))),
+  migrated: (from: number, to: number) =>
+    rawEvent(
+      [sym('migrated')],
+      xdr.ScVal.scvVec([
+        nativeToScVal(from, { type: 'u32' }),
+        nativeToScVal(to, { type: 'u32' }),
+      ]),
+    ),
 };

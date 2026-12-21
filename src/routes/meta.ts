@@ -24,6 +24,18 @@ const statsFields = {
 const INDEXER_STALE_MS = 60_000;
 const STATS_CACHE_KEY = 'stats';
 
+async function getContractState(app: FastifyInstance) {
+  const { rows } = await app.db.query<{
+    paused: boolean;
+    wasm_hash: string | null;
+    schema_version: number | null;
+  }>(
+    'SELECT paused, wasm_hash, schema_version FROM contract_state WHERE contract_id = $1',
+    [app.config.AIDLINE_CONTRACT_ID],
+  );
+  return rows[0] ?? { paused: false, wasm_hash: null, schema_version: null };
+}
+
 export async function metaRoutes(app: FastifyInstance) {
   app.get(
     '/admin',
@@ -81,6 +93,7 @@ export async function metaRoutes(app: FastifyInstance) {
               lastSyncedAt: nullableDateTime,
               secondsSinceSync: nullableInteger,
               stale: flag,
+              paused: flag,
             },
           },
         },
@@ -92,6 +105,7 @@ export async function metaRoutes(app: FastifyInstance) {
         latest_ledger: number | null;
         updated_at: string | Date | null;
       }>('SELECT last_ledger, latest_ledger, updated_at FROM indexer_state WHERE id = 1');
+      const contractState = await getContractState(app);
       const row = rows[0];
       const indexedLedger = row?.last_ledger ?? null;
       const latestLedger = row?.latest_ledger ?? null;
@@ -110,6 +124,7 @@ export async function metaRoutes(app: FastifyInstance) {
         lastSyncedAt,
         secondsSinceSync,
         stale,
+        paused: contractState.paused,
       };
     },
   );
@@ -138,6 +153,7 @@ export async function metaRoutes(app: FastifyInstance) {
           database: { type: 'string' },
           indexer: { type: 'string' },
           storage: { type: 'string' },
+          contract: { type: 'string' },
         },
       },
     },
@@ -147,15 +163,21 @@ export async function metaRoutes(app: FastifyInstance) {
     {
       schema: {
         tags: ['platform'],
-        summary: 'Readiness probe, including indexer freshness when enabled',
+        summary: 'Readiness probe, including indexer freshness and contract pause state',
         response: { 200: readyBody, 503: { ...readyBody, description: 'Not ready' } },
       },
     },
     async (_req, reply) => {
-      const checks: { database: string; indexer: string; storage: string } = {
+      const checks: {
+        database: string;
+        indexer: string;
+        storage: string;
+        contract: string;
+      } = {
         database: 'ok',
         indexer: 'ok',
         storage: 'ok',
+        contract: 'ok',
       };
 
       try {
@@ -165,6 +187,13 @@ export async function metaRoutes(app: FastifyInstance) {
       }
 
       const indexerEnabled = app.config.INDEXER_ENABLED && Boolean(app.config.AIDLINE_CONTRACT_ID);
+      if (checks.database === 'ok' && app.config.AIDLINE_CONTRACT_ID) {
+        try {
+          checks.contract = (await getContractState(app)).paused ? 'paused' : 'ok';
+        } catch {
+          checks.contract = 'unavailable';
+        }
+      }
       if (checks.database === 'ok' && indexerEnabled) {
         try {
           const { rows } = await app.db.query<{ updated_at: string | Date | null }>(
@@ -188,7 +217,11 @@ export async function metaRoutes(app: FastifyInstance) {
         checks.storage = 'unavailable';
       }
 
-      const ready = checks.database === 'ok' && checks.indexer === 'ok' && checks.storage === 'ok';
+      const ready =
+        checks.database === 'ok' &&
+        checks.indexer === 'ok' &&
+        checks.storage === 'ok' &&
+        checks.contract === 'ok';
       if (!ready) reply.code(503);
       return { ready, checks };
     },
@@ -210,18 +243,52 @@ export async function metaRoutes(app: FastifyInstance) {
               rpcUrl: { type: 'string' },
               contractId: { type: 'string' },
               tokenId: { type: 'string' },
+              paused: flag,
+              wasmHash: { type: ['string', 'null'] },
+              schemaVersion: nullableInteger,
             },
           },
         },
       },
     },
-    async () => ({
-      network: app.config.AIDLINE_NETWORK,
-      networkPassphrase: app.config.networkPassphrase,
-      rpcUrl: app.config.AIDLINE_RPC_URL,
-      contractId: app.config.AIDLINE_CONTRACT_ID,
-      tokenId: app.config.AIDLINE_TOKEN_ID,
-    }),
+    async () => {
+      const state = await getContractState(app);
+      return {
+        network: app.config.AIDLINE_NETWORK,
+        networkPassphrase: app.config.networkPassphrase,
+        rpcUrl: app.config.AIDLINE_RPC_URL,
+        contractId: app.config.AIDLINE_CONTRACT_ID,
+        tokenId: app.config.AIDLINE_TOKEN_ID,
+        paused: state.paused,
+        wasmHash: state.wasm_hash,
+        schemaVersion: state.schema_version,
+      };
+    },
+  );
+
+  app.get(
+    '/tokens',
+    {
+      schema: {
+        tags: ['platform'],
+        summary: 'Current token allowlist for the configured contract',
+        response: {
+          200: {
+            type: 'object',
+            properties: { items: { type: 'array', items: { type: 'string' } } },
+          },
+        },
+      },
+    },
+    async () => {
+      const { rows } = await app.db.query<{ token_id: string }>(
+        `SELECT token_id FROM contract_tokens
+         WHERE contract_id = $1 AND allowed = true
+         ORDER BY token_id`,
+        [app.config.AIDLINE_CONTRACT_ID],
+      );
+      return { items: rows.map((row) => row.token_id) };
+    },
   );
 
   app.get(

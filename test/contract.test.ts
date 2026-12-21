@@ -17,6 +17,7 @@ describe('AidlineContract', () => {
       kind: ['Climate'],
       metadata_uri: 'ipfs://x',
       goal: 500n,
+      min_donation: 25n,
       deadline: 1700000000n,
       milestones: [200n, 300n],
       milestones_released: 1,
@@ -28,6 +29,7 @@ describe('AidlineContract', () => {
       id: 3n,
       kind: 'climate',
       status: 'active',
+      minDonation: 25n,
       milestones: [200n, 300n],
     });
   });
@@ -42,6 +44,7 @@ describe('parseCampaign', () => {
     kind: ['Emergency'],
     metadata_uri: 'ipfs://x',
     goal: 500n,
+    min_donation: 25n,
     deadline: 1700000000n,
     milestones: [200n, 300n],
     milestones_released: 0,
@@ -95,5 +98,10 @@ describe('parseCampaign', () => {
     expect(c.milestones).toEqual([big, 1n]);
     expect(c.raised).toBe(big + 1n);
     expect(c.released).toBe(big - 1n);
+  });
+
+  it('returns null when an older campaign snapshot has no minimum donation', () => {
+    const { min_donation: _legacyValue, ...legacyCampaign } = raw;
+    expect(parseCampaign(legacyCampaign).minDonation).toBeNull();
   });
 });
