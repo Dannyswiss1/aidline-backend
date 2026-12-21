@@ -106,6 +106,8 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 | `KEEPER_TTL_THRESHOLD_LEDGERS` | `7200`    | Ledgers before expiry at which the keeper starts extending (~10 hours at 5 s per ledger)                |
 | `KEEPER_INTERVAL_MS`           | `3600000` | How often the TTL sweep runs in milliseconds (minimum `60000`)                                          |
 | `KEEPER_ALLOW_ADMIN_KEY`       | `false`   | Allow production startup when the keeper key is the contract admin (not recommended)                    |
+| `KEEPER_MAX_CAMPAIGNS_PER_SWEEP` | `50`    | Most campaigns one sweep extends. The ones closest to expiry go first; the rest wait for the next sweep |
+| `KEEPER_FEE_BUDGET_STROOPS`    | `10000000` | Most base fees, in stroops, one sweep may spend before it stops early                                  |
 
 If `AIDLINE_KEEPER_SECRET` is empty, every extension attempt is logged as an error and no campaign TTLs are extended. See [KEEPER.md](KEEPER.md) for how to create and fund the keeper key.
 

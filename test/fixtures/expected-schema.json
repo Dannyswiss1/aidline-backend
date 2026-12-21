@@ -231,6 +231,15 @@
     "tx_hash": "text",
     "created_at": "timestamp with time zone"
   },
+  "verifier_reassignments": {
+    "event_id": "text",
+    "campaign_id": "bigint",
+    "old_verifier": "text",
+    "new_verifier": "text",
+    "ledger": "integer",
+    "tx_hash": "text",
+    "created_at": "timestamp with time zone"
+  },
   "verifiers": {
     "address": "text",
     "active": "boolean",

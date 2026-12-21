@@ -16,6 +16,8 @@ const opts: KeeperOptions = {
   intervalMs: 60_000,
   campaignTtlLedgers: 1_000,
   thresholdLedgers: 100,
+  maxCampaignsPerSweep: 50,
+  feeBudgetStroops: 10_000_000,
 };
 
 function log() {

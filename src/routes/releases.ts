@@ -89,6 +89,7 @@ export async function releaseRoutes(app: FastifyInstance) {
         querystring: paginationQuery,
         response: {
           200: { type: 'object', properties: { items: { type: 'array', items: release } } },
+          304: { type: 'null', description: 'The client already holds this page (ETag match)' },
         },
       },
     },

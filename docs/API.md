@@ -253,6 +253,33 @@ Query: `limit` (max 100, default 20), `offset`. Releases that share a timestamp 
 | 404    | `not_found`        | Campaign id does not exist         |
 | 400    | `validation_error` | Campaign id is not a valid integer |
 
+### `GET /campaigns/:id/verifier-history`
+
+Verifier reassignments of one campaign, newest first, from the contract's `vf_reass` events. Each item has `oldVerifier`, `newVerifier`, `txHash`, `ledger` and `changedAt`. Query: `limit` (max 100, default 20), `offset`.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 404    | `not_found`        | Campaign id does not exist         |
+| 400    | `validation_error` | Campaign id is not a valid integer |
+
+### `GET /campaigns/:id/slashed-bonds`
+
+Verifier bonds slashed on one campaign, newest first, plus `recoveredTotal`, the sum of every slash on the campaign as an exact stroop string. Each item has `verifier`, `amount`, `txHash`, `ledger` and `slashedAt`. Query: `limit` (max 100, default 20), `offset`.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 404    | `not_found`        | Campaign id does not exist         |
+| 400    | `validation_error` | Campaign id is not a valid integer |
+
+### `GET /campaigns/:id/storage-expiry`
+
+An estimate of when the campaign's on-chain storage next expires, using the same math as the TTL keeper. Returns `campaignId`, `anchorLedger` (the last TTL extension, or the creation ledger), `campaignTtlLedgers`, `expirationLedger`, `currentLedger` and `ledgersRemaining` (both `null` before the indexer has seen a ledger) and `estimatedExpiresAt`, which assumes about 5 seconds per ledger. The contract is the authority; this is a guide.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 404    | `not_found`        | Campaign id does not exist         |
+| 400    | `validation_error` | Campaign id is not a valid integer |
+
 ### `GET /campaigns/:id/export.csv`
 
 Returns a CSV file containing the complete financial activity for a campaign: donations, milestone releases, and refunds.

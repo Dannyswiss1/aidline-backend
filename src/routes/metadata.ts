@@ -98,10 +98,6 @@ export async function metadataRoutes(app: FastifyInstance) {
     },
   );
 
-  app.get('/metadata/:id', async (req, reply) => {
-    const { id } = z.object({ id: z.uuid() }).parse(req.params);
-    const { rows } = await app.db.query(
-      `SELECT id, title, summary, description, location, organizer, category, alert_id AS "alertId",
   app.get(
     '/metadata/:id',
     documentRoute({
@@ -120,6 +116,7 @@ export async function metadataRoutes(app: FastifyInstance) {
             organizer: nullableString,
             category: nullableString,
             imageUrl: nullableString,
+            alertId: nullableString,
             createdAt: dateTime,
           },
         },
@@ -131,7 +128,7 @@ export async function metadataRoutes(app: FastifyInstance) {
       const { id } = z.object({ id: z.uuid() }).parse(req.params);
       const { rows } = await app.db.query(
         `SELECT id, title, summary, description, location, organizer, category,
-              image_url AS "imageUrl",
+              alert_id AS "alertId", image_url AS "imageUrl",
               created_at AS "createdAt"
        FROM campaign_metadata WHERE id = $1`,
         [id],

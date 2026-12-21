@@ -173,8 +173,8 @@ async function main() {
     app.log.child({ module: 'webhooks' }),
     config.WEBHOOK_MAX_ATTEMPTS,
     config.WEBHOOK_POLL_MS,
-    createHttpSend({ allowPrivate: config.WEBHOOK_ALLOW_PRIVATE_URLS }),
     config.WEBHOOK_DELIVERY_RETENTION_DAYS,
+    createHttpSend({ allowPrivate: config.WEBHOOK_ALLOW_PRIVATE_URLS }),
   );
 
   const shutdown = async () => {

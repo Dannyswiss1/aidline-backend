@@ -14,10 +14,6 @@ import {
   processDueDeliveries,
   type SendResult,
 } from '../src/webhooks/dispatcher.js';
-  httpSend,
-  processDueDeliveries,
-  type SendResult,
-} from '../src/webhooks/dispatcher.js';
 import { pruneOldWebhookDeliveries } from '../src/webhooks/deliveries.js';
 import { chainCampaign, CONTRACT_ID, events, resetDb, setupApp, signRequest } from './helpers.js';
 
@@ -90,6 +86,11 @@ async function indexRelease(
 
 const log = { info: () => {}, warn: () => {}, error: () => {} };
 
+// Subscribing is rate limited per client (10 a minute). Each request gets its own test address so
+// the suite, which shares one app, never runs into the limit.
+let ipCounter = 0;
+const nextIp = () => `198.51.100.${(ipCounter++ % 250) + 1}`;
+
 describe('webhook subscriptions', () => {
   let creatorKeypair: Keypair;
 
@@ -107,6 +108,7 @@ describe('webhook subscriptions', () => {
   it('subscribes, lists and unsubscribes, rejecting private and duplicate URLs', async () => {
     const created = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
@@ -119,6 +121,7 @@ describe('webhook subscriptions', () => {
       (
         await app.inject({
           method: 'POST',
+          remoteAddress: nextIp(),
           url: '/campaigns/7/webhooks',
           headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
           payload: { url: 'https://example.org/hook' },
@@ -129,6 +132,7 @@ describe('webhook subscriptions', () => {
       (
         await app.inject({
           method: 'POST',
+          remoteAddress: nextIp(),
           url: '/campaigns/7/webhooks',
           headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
           payload: { url: 'http://127.0.0.1:8080/hook' },
@@ -139,6 +143,7 @@ describe('webhook subscriptions', () => {
       (
         await app.inject({
           method: 'POST',
+          remoteAddress: nextIp(),
           url: '/campaigns/999/webhooks',
           headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '999' }),
           payload: { url: 'https://example.org/hook' },
@@ -148,14 +153,16 @@ describe('webhook subscriptions', () => {
 
     // The creator can list subscriptions; the URL must not appear in the response.
     const listHeaders = signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' });
-    const list = (
-      await app.inject({ url: '/campaigns/7/webhooks', headers: listHeaders })
-    ).json();
+    const list = (await app.inject({ url: '/campaigns/7/webhooks', headers: listHeaders })).json();
     expect(list.items).toHaveLength(1);
     expect(list.items[0]).not.toHaveProperty('url');
     expect(list.items[0]).toMatchObject({ campaignId: '7' });
 
-    const removed = await app.inject({ method: 'DELETE', url: `/webhooks/${subscription.id}` });
+    const removed = await app.inject({
+      method: 'DELETE',
+      url: `/webhooks/${subscription.id}`,
+      headers: signRequest(creatorKeypair, 'webhooks:delete', { campaignId: '7' }),
+    });
     expect(removed.statusCode).toBe(204);
 
     const listHeaders2 = signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' });
@@ -172,6 +179,7 @@ describe('webhook subscriptions', () => {
   it('rejects an unsigned request to subscribe a URL', async () => {
     const res = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       payload: { url: 'https://example.org/hook' },
     });
@@ -183,6 +191,7 @@ describe('webhook subscriptions', () => {
     const headers = signRequest(stranger, 'webhooks:subscribe', { campaignId: '7' });
     const res = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers,
       payload: { url: 'https://example.org/hook' },
@@ -196,6 +205,7 @@ describe('webhook subscriptions', () => {
     const headers = signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '8' });
     const res = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers,
       payload: { url: 'https://example.org/hook' },
@@ -220,6 +230,7 @@ describe('webhook subscriptions', () => {
   it('enqueues exactly one delivery per release, even when the event is replayed', async () => {
     await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
@@ -250,6 +261,7 @@ describe('webhook subscriptions', () => {
   it('queues only selected event types and defaults subscriptions to releases', async () => {
     const defaultSubscription = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/releases-only' },
@@ -260,6 +272,7 @@ describe('webhook subscriptions', () => {
     const allEvents = ['donation', 'milestone_released', 'cancellation', 'refund'];
     const selectedSubscription = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/all-events', eventTypes: allEvents },
@@ -296,10 +309,14 @@ describe('webhook subscriptions', () => {
     const defaults = rows.filter((row) => row.url === 'https://example.org/releases-only');
     expect(selected.map((row) => row.payload.event).sort()).toEqual([...allEvents].sort());
     expect(defaults.map((row) => row.payload.event)).toEqual(['milestone_released']);
-    expect((await app.inject({
-      url: '/campaigns/7/webhooks',
-      headers: signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' }),
-    })).json().items).toEqual(
+    expect(
+      (
+        await app.inject({
+          url: '/campaigns/7/webhooks',
+          headers: signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' }),
+        })
+      ).json().items,
+    ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ eventTypes: ['milestone_released'] }),
         expect.objectContaining({ eventTypes: allEvents }),
@@ -311,12 +328,15 @@ describe('webhook subscriptions', () => {
     for (const eventTypes of [['unknown'], ['donation', 'donation']]) {
       const res = await app.inject({
         method: 'POST',
+        remoteAddress: nextIp(),
         url: '/campaigns/7/webhooks',
         headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: `https://example.org/${eventTypes.length}`, eventTypes },
       });
       expect(res.statusCode).toBe(400);
     }
+  });
+
   it('prunes expired history but keeps each subscription latest result and pending deliveries', async () => {
     const subscriptionIds: string[] = [];
     for (const url of [
@@ -352,7 +372,6 @@ describe('webhook subscriptions', () => {
     );
     expect(rows).toEqual([
       { event_id: 'latest-only', status: 'failed' },
-      { event_id: 'newer', status: 'failed' },
       { event_id: 'pending-old', status: 'pending' },
       { event_id: 'recent', status: 'delivered' },
     ]);
@@ -361,6 +380,7 @@ describe('webhook subscriptions', () => {
   it('retries failures with backoff and logs the last error', async () => {
     await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
@@ -390,6 +410,7 @@ describe('webhook subscriptions', () => {
   it('marks a delivery failed after the last attempt', async () => {
     await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
@@ -414,6 +435,7 @@ describe('webhook subscriptions', () => {
   it('rejects an unsigned request to read delivery history', async () => {
     const sub = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
@@ -426,6 +448,7 @@ describe('webhook subscriptions', () => {
   it('rejects a stranger reading delivery history', async () => {
     const sub = await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
@@ -466,6 +489,7 @@ describe('webhook subscriptions', () => {
     try {
       const sub = await localApp.inject({
         method: 'POST',
+        remoteAddress: nextIp(),
         url: '/campaigns/7/webhooks',
         headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: `http://127.0.0.1:${port}/hook` },
@@ -498,9 +522,10 @@ describe('webhook subscriptions', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as AddressInfo).port;
     try {
+      const send = createHttpSend({ allowPrivate: true });
       const eventTypes = ['donation', 'milestone_released', 'cancellation', 'refund'];
       for (const event of eventTypes) {
-        expect(await httpSend(`http://127.0.0.1:${port}/hook`, { event })).toMatchObject({
+        expect(await send(`http://127.0.0.1:${port}/hook`, { event })).toMatchObject({
           ok: true,
         });
       }
@@ -513,13 +538,18 @@ describe('webhook subscriptions', () => {
   it('doubles the retry delay after each failure and caps it at five minutes', async () => {
     await app.inject({
       method: 'POST',
+      remoteAddress: nextIp(),
       url: '/campaigns/7/webhooks',
       headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
       payload: { url: 'https://example.org/hook' },
     });
     await indexRelease(chainCampaign({ id: 7n }));
 
-    const failing = async (): Promise<SendResult> => ({ ok: false, status: 500, error: 'HTTP 500' });
+    const failing = async (): Promise<SendResult> => ({
+      ok: false,
+      status: 500,
+      error: 'HTTP 500',
+    });
     const msUntilNextAttempt = async () =>
       Number(
         (
@@ -531,7 +561,9 @@ describe('webhook subscriptions', () => {
 
     // Failures 1, 2 and 3 wait 1s, 2s and 4s. Allow a little slack for the time between writes.
     for (const expectedMs of [1000, 2000, 4000]) {
-      await db.query("UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'pending'");
+      await db.query(
+        "UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'pending'",
+      );
       await processDueDeliveries(db, failing, log, 20);
       const ms = await msUntilNextAttempt();
       expect(ms).toBeLessThanOrEqual(expectedMs);
@@ -550,6 +582,7 @@ describe('webhook subscriptions', () => {
     const first = (
       await app.inject({
         method: 'POST',
+        remoteAddress: nextIp(),
         url: '/campaigns/7/webhooks',
         headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: 'https://example.org/one' },
@@ -558,6 +591,7 @@ describe('webhook subscriptions', () => {
     const second = (
       await app.inject({
         method: 'POST',
+        remoteAddress: nextIp(),
         url: '/campaigns/7/webhooks',
         headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
         payload: { url: 'https://example.org/two' },

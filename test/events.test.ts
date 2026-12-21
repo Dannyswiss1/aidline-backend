@@ -20,8 +20,6 @@ describe('decodeEvent', () => {
     });
   });
 
-  it('decodes a milestone release with its proof', () => {
-    const ev = decodeEvent(events.released(1n, 2, 400n, 'http://api.test/proofs/x'));
   it('decodes a milestone release fee and proof', () => {
     const ev = decodeEvent(events.released(1n, 2, 400n, 'http://api.test/proofs/x', 25n));
     expect(ev).toMatchObject({

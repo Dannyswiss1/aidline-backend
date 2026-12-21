@@ -172,7 +172,7 @@ describe('GDACS alerts', () => {
       await indexer.syncOnce();
       expect((await db.query('SELECT count(*)::int AS n FROM donations')).rows[0].n).toBe(1);
     } finally {
-      clearInterval(timer);
+      timer.stop();
     }
   });
 });

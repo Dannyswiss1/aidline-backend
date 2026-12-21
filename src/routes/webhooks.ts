@@ -3,31 +3,9 @@ import { z } from 'zod';
 
 import { verifySignedRequest } from '../lib/auth.js';
 import { notFound, writeRateLimits } from '../lib/http.js';
-import { dateTime, errorResponse } from '../lib/openapi.js';
-import { WEBHOOK_EVENT_TYPES } from '../webhooks/deliveries.js';
-
-/** Rejects URLs that would let a subscriber point a webhook at internal services. */
-function isPrivateHost(rawHost: string): boolean {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
-  if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80'))
-    return true;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const a = Number(ipv4[1]);
-  const b = Number(ipv4[2]);
-  return (
-    a === 10 ||
-    a === 127 ||
-    a === 0 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
-}
 import { dateTime, errorResponse, jsonSchema, nullableString } from '../lib/openapi.js';
 import { isPrivateHostname } from '../lib/private-network.js';
+import { WEBHOOK_EVENT_TYPES } from '../webhooks/deliveries.js';
 
 const campaignParam = z.object({ campaignId: z.coerce.bigint().nonnegative() });
 const webhookIdParam = z.object({ id: z.uuid() });
@@ -47,9 +25,8 @@ export async function webhookRoutes(app: FastifyInstance) {
       config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
-        summary: "Subscribe a URL to selected events for a campaign",
+        summary: 'Subscribe a URL to selected events for a campaign',
         params: jsonSchema(campaignParam),
-        summary: "Subscribe a URL to a campaign's milestone releases",
         description:
           'The URL receives a POST for each selected event on this campaign. If eventTypes is omitted, it receives milestone releases only. Each address may subscribe once per campaign. Requires a wallet signature from the campaign creator (purpose webhooks:subscribe, bound to the campaign id).',
         body: {

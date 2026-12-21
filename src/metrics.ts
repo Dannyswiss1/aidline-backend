@@ -31,6 +31,10 @@ export const cacheRequests = new Counter({
 export const keeperBumps = new Counter({
   name: 'aidline_keeper_bumps_total',
   help: 'Keeper TTL extension attempts by outcome',
+  labelNames: ['outcome'],
+  registers: [],
+});
+
 /** Last successful run of a background job, as Unix seconds. Alert when `time() - value` grows (#261). */
 export const jobLastSuccess = new Gauge({
   name: 'aidline_job_last_success_timestamp_seconds',
