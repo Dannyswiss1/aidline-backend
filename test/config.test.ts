@@ -25,6 +25,7 @@ describe('loadConfig', () => {
       GDACS_POLL_MS: 300000,
       WEBHOOK_POLL_MS: 5000,
       WEBHOOK_MAX_ATTEMPTS: 5,
+      WEBHOOK_DELIVERY_RETENTION_DAYS: 90,
       WEBHOOK_ALLOW_PRIVATE_URLS: false,
       DATABASE_POOL_MAX: 10,
     });
@@ -92,6 +93,13 @@ describe('loadConfig', () => {
 
   it('rejects a poll interval below one second', () => {
     expect(() => loadConfig({ INDEXER_POLL_MS: '999' })).toThrow();
+  });
+
+  it('validates webhook delivery retention days', () => {
+    expect(
+      loadConfig({ WEBHOOK_DELIVERY_RETENTION_DAYS: '30' }).WEBHOOK_DELIVERY_RETENTION_DAYS,
+    ).toBe(30);
+    expect(() => loadConfig({ WEBHOOK_DELIVERY_RETENTION_DAYS: '0' })).toThrow();
   });
 
   it('rejects a PUBLIC_BASE_URL that is not a URL', () => {

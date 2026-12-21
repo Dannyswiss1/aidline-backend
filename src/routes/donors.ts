@@ -3,7 +3,13 @@ import { z } from 'zod';
 
 import { csvDocument, csvRow } from '../lib/csv.js';
 import { pagination, stellarAddress } from '../lib/http.js';
-import { amount, nullableString, paginationQuery } from '../lib/openapi.js';
+import {
+  amount,
+  documentRoute,
+  errorResponse,
+  nullableString,
+  paginationQuery,
+} from '../lib/openapi.js';
 
 const donorSchema = {
   type: 'object',
@@ -111,13 +117,23 @@ export async function donorRoutes(app: FastifyInstance) {
     },
   );
 
+  const csvDocs = documentRoute({
+    tag: 'donors',
+    summary: "A donor's donations and refunds as CSV, oldest first",
+    params: z.object({ address: stellarAddress }),
+    response: {
+      200: { type: 'string', description: 'A CSV file, sent as text/csv' },
+      400: errorResponse('The address is not a Stellar account'),
+    },
+  });
+
   /**
    * GET /donors/:address/export.csv
    *
    * Donations and refunds for one donor, oldest first. Uses the same CSV helpers
    * as the campaign export, so titles containing commas or quotes stay intact.
    */
-  app.get('/donors/:address/export.csv', async (req, reply) => {
+  app.get('/donors/:address/export.csv', csvDocs, async (req, reply) => {
     const { address } = z.object({ address: stellarAddress }).parse(req.params);
     const { rows } = await app.db.query<{
       type: string;

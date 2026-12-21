@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Text responses (JSON, CSV) are gzip compressed when the client sends `Accept-Encoding: gzip` (#136)
 - `GET /verifiers/:address` includes `contractStats`, the verifier's track record from the contract's `verifier_stats`, cached for 30 seconds and left out when the read fails (#289)
 - `GET /campaigns?matching=true` lists campaigns with an active sponsor pool, and `matching=false` those without (#290)
+- `refundCount` on campaigns, the number of distinct donors who have reclaimed a refund, next to `donorCount` (#231)
+- `/openapi.json` documents the parameters and responses of every route, including alerts, webhooks, events, categories, proofs, the donor CSV export and the newer campaign and verifier routes. A test fails when a route documents no response (#226)
 
 ### Fixed
 
@@ -42,6 +44,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Two parallel implementations of indexer recovery, stats history and search were merged into one each; a migration renumbered and duplicate tables dropped
 - Stats history dates no longer shift by a day outside UTC
 - A blank search is treated as no search, and refunds are ordered deterministically
+- The TTL keeper keeps cancelled and expired campaigns alive only while donors can still reclaim money, and no longer extends completed ones (#240)
+- Webhook deliveries resolve the receiver's host before every send and are refused when it points at a private, loopback, link local or metadata address, so a public name cannot reach internal services (#232)
 
 ## [0.1.0] - 2026-10-04
 

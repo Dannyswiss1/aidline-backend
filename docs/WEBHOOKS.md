@@ -15,7 +15,7 @@ Content-Type: application/json
 { "url": "https://hooks.example.org/aidline/releases" }
 ```
 
-The URL must be `http` or `https`, must not contain embedded credentials (no `user:pass@`), and must not point at a private or loopback host. Returns `201` with the subscription id on success. See [API.md](API.md#webhooks) for the full management endpoints (list, delete, inspect deliveries).
+The URL must be `http` or `https`, must not contain embedded credentials (no `user:pass@`), and must not point at a private or loopback host. The host is checked again before every delivery: the platform resolves the name, and a delivery is refused if any address it returns is private, loopback, link local or a cloud metadata address. A failed check is recorded as the delivery's `lastError`. Returns `201` with the subscription id on success. See [API.md](API.md#webhooks) for the full management endpoints (list, delete, inspect deliveries).
 
 Only the campaign creator can subscribe (#251). Send the wallet signature headers (`x-stellar-address`, `x-stellar-timestamp`, `x-stellar-nonce`, `x-stellar-signature`, `x-stellar-campaign`), signed for purpose `webhooks:subscribe` and this campaign's id, from the creator's wallet. A missing or invalid signature returns `401`; a valid signature from any other wallet, or one for a different campaign, returns `403`.
 

@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 
+import type { Db } from '../db/pool.js';
 import { proofIdFromUri } from '../lib/uris.js';
 import type { AidlineEvent } from '../stellar/events.js';
 
@@ -40,4 +41,21 @@ export async function enqueueReleaseWebhook(client: PoolClient, ev: ReleaseEvent
      ON CONFLICT (subscription_id, event_id) DO NOTHING`,
     [ev.campaignId.toString(), ev.eventId, ev.campaignId.toString(), JSON.stringify(payload)],
   );
+}
+
+/** Removes expired delivery history while preserving each subscription's newest result. */
+export async function pruneOldWebhookDeliveries(db: Db, retentionDays: number): Promise<number> {
+  const { rowCount } = await db.query(
+    `DELETE FROM webhook_deliveries AS old
+     WHERE old.created_at < now() - ($1::int * interval '1 day')
+       AND old.status <> 'pending'
+       AND EXISTS (
+         SELECT 1
+         FROM webhook_deliveries AS newer
+         WHERE newer.subscription_id = old.subscription_id
+           AND (newer.created_at, newer.id) > (old.created_at, old.id)
+       )`,
+    [retentionDays],
+  );
+  return rowCount ?? 0;
 }

@@ -48,11 +48,23 @@ export async function bumpExpiringCampaignTtls(
 
   const currentLedger = Number(latest);
   const cutoff = currentLedger - (opts.campaignTtlLedgers - opts.thresholdLedgers);
+  // #240: a live campaign is always kept alive. A cancelled or expired one (an active
+  // campaign past its deadline, as the API reports it) is kept alive only while donors
+  // can still reclaim money. Escrow is raised - released - refunded, the same formula
+  // docs/API.md gives for the platform totals.
   const { rows } = await db.query<{ id: string }>(
-    `SELECT id FROM campaigns
-      WHERE status = 'active'
-        AND COALESCE(ttl_extended_ledger, created_ledger) <= $1
-      ORDER BY COALESCE(ttl_extended_ledger, created_ledger) ASC
+    `SELECT c.id FROM campaigns c
+      WHERE COALESCE(c.ttl_extended_ledger, c.created_ledger) <= $1
+        AND (
+          (c.status = 'active' AND c.deadline >= now())
+          OR (
+            (c.status = 'cancelled' OR (c.status = 'active' AND c.deadline < now()))
+            AND c.raised - c.released - COALESCE(
+              (SELECT sum(r.amount) FROM refunds r WHERE r.campaign_id = c.id), 0
+            ) > 0
+          )
+        )
+      ORDER BY COALESCE(c.ttl_extended_ledger, c.created_ledger) ASC
       LIMIT $2`,
     [cutoff, opts.maxCampaignsPerSweep],
   );
