@@ -18,7 +18,8 @@
     "image_url": "text",
     "created_at": "timestamp with time zone",
     "organizer": "text",
-    "search_vector": "tsvector"
+    "search_vector": "tsvector",
+    "alert_id": "text"
   },
   "campaign_refresh_queue": {
     "campaign_id": "bigint",
@@ -121,7 +122,8 @@
     "proof_id": "uuid",
     "ledger": "integer",
     "tx_hash": "text",
-    "created_at": "timestamp with time zone"
+    "created_at": "timestamp with time zone",
+    "fee": "numeric"
   },
   "pending_campaign_events": {
     "event_id": "text",
@@ -244,6 +246,7 @@
     "id": "uuid",
     "campaign_id": "bigint",
     "url": "text",
-    "created_at": "timestamp with time zone"
+    "created_at": "timestamp with time zone",
+    "event_types": "ARRAY"
   }
 }

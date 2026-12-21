@@ -15,6 +15,7 @@ const body = z.strictObject({
   organizer: z.string().trim().min(2).max(120).optional(),
   category: z.enum(CATEGORIES).optional(),
   imageUrl: z.url().optional(),
+  alertId: z.string().trim().min(1).max(2000).optional(),
 });
 
 /**
@@ -36,11 +37,15 @@ export async function metadataRoutes(app: FastifyInstance) {
         return reply;
       }
       const m = body.parse(req.body);
+      if (m.alertId) {
+        const alert = await app.db.query('SELECT 1 FROM gdacs_alerts WHERE id = $1', [m.alertId]);
+        if (!alert.rows[0]) return notFound(reply, 'alert');
+      }
       const id = randomUUID();
       await app.db.query(
         `INSERT INTO campaign_metadata
-         (id, title, summary, description, location, organizer, category, image_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         (id, title, summary, description, location, organizer, category, image_url, alert_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           id,
           m.title,
@@ -50,6 +55,7 @@ export async function metadataRoutes(app: FastifyInstance) {
           m.organizer ?? null,
           m.category ?? null,
           m.imageUrl ?? null,
+          m.alertId ?? null,
         ],
       );
       return reply.code(201).send({ id, uri: `${app.config.PUBLIC_BASE_URL}/metadata/${id}` });
@@ -59,7 +65,7 @@ export async function metadataRoutes(app: FastifyInstance) {
   app.get('/metadata/:id', async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { rows } = await app.db.query(
-      `SELECT id, title, summary, description, location, organizer, category,
+      `SELECT id, title, summary, description, location, organizer, category, alert_id AS "alertId",
               image_url AS "imageUrl",
               created_at AS "createdAt"
        FROM campaign_metadata WHERE id = $1`,

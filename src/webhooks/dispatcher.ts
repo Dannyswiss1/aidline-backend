@@ -35,13 +35,22 @@ interface DueDelivery {
 
 /** Default sender: one JSON POST per delivery with a bounded timeout. */
 export async function httpSend(url: string, payload: unknown): Promise<SendResult> {
+  const event =
+    payload !== null &&
+    typeof payload === 'object' &&
+    'event' in payload &&
+    typeof payload.event === 'string'
+      ? payload.event
+      : null;
+  if (!event) return { ok: false, error: 'Webhook payload is missing an event type' };
+
   try {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'user-agent': 'aidline-webhook/1.0',
-        'x-aidline-event': 'milestone_released',
+        'x-aidline-event': event,
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

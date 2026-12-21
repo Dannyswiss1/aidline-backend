@@ -156,7 +156,19 @@ export const events = {
     ),
   donated: (id: bigint, donor: string, amount: bigint) =>
     rawEvent([sym('donated'), u64(id), addr(donor)], nativeToScVal(amount, { type: 'i128' })),
-  released: (id: bigint, index: number, amount: bigint, proofUri: string) =>
+  released: (id: bigint, index: number, amount: bigint, proofUri: string, fee = 0n) =>
+    rawEvent(
+      [sym('released'), u64(id), nativeToScVal(index, { type: 'u32' })],
+      xdr.ScVal.scvVec([
+        nativeToScVal(amount, { type: 'i128' }),
+        nativeToScVal(fee, { type: 'i128' }),
+        nativeToScVal(amount - fee, { type: 'i128' }),
+        nativeToScVal(proofUri, { type: 'string' }),
+        nativeToScVal(amount, { type: 'i128' }),
+        xdr.ScVal.scvBool(false),
+      ]),
+    ),
+  releasedLegacy: (id: bigint, index: number, amount: bigint, proofUri: string) =>
     rawEvent(
       [sym('released'), u64(id), nativeToScVal(index, { type: 'u32' })],
       xdr.ScVal.scvVec([
@@ -164,6 +176,8 @@ export const events = {
         nativeToScVal(proofUri, { type: 'string' }),
       ]),
     ),
+  cancelled: (id: bigint) =>
+    rawEvent([sym('canceled'), u64(id)], xdr.ScVal.scvVec([])),
   refunded: (id: bigint, donor: string, amount: bigint) =>
     rawEvent(
       [sym('refunded'), u64(id), addr(donor)],

@@ -5,6 +5,37 @@ import type { AidlineEvent } from '../stellar/events.js';
 
 type ReleaseEvent = Extract<AidlineEvent, { type: 'milestone_released' }>;
 
+export const WEBHOOK_EVENT_TYPES = [
+  'donation',
+  'milestone_released',
+  'cancellation',
+  'refund',
+] as const;
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+export async function enqueueCampaignWebhook(
+  client: PoolClient,
+  eventType: WebhookEventType,
+  campaignId: bigint,
+  eventId: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO webhook_deliveries (id, subscription_id, event_id, campaign_id, payload)
+     SELECT gen_random_uuid(), s.id, $2, $3, $4::jsonb
+     FROM webhook_subscriptions s
+     WHERE s.campaign_id = $1 AND $5 = ANY(s.event_types)
+     ON CONFLICT (subscription_id, event_id) DO NOTHING`,
+    [
+      campaignId.toString(),
+      eventId,
+      campaignId.toString(),
+      JSON.stringify(payload),
+      eventType,
+    ],
+  );
+}
+
 /**
  * Enqueues one delivery per subscriber inside the indexer's transaction. The
  * (subscription_id, event_id) unique constraint makes this idempotent: a
@@ -27,17 +58,12 @@ export async function enqueueReleaseWebhook(client: PoolClient, ev: ReleaseEvent
     campaignId: ev.campaignId.toString(),
     milestoneIndex: ev.index,
     amount: ev.amount.toString(),
+    fee: ev.fee.toString(),
+    netAmount: (ev.amount - ev.fee).toString(),
     txHash: ev.txHash,
     releasedAt: ev.closedAt,
     proof: { uri: ev.proofUri, ...(proof ?? {}) },
   };
 
-  await client.query(
-    `INSERT INTO webhook_deliveries (id, subscription_id, event_id, campaign_id, payload)
-     SELECT gen_random_uuid(), s.id, $2, $3, $4::jsonb
-     FROM webhook_subscriptions s
-     WHERE s.campaign_id = $1
-     ON CONFLICT (subscription_id, event_id) DO NOTHING`,
-    [ev.campaignId.toString(), ev.eventId, ev.campaignId.toString(), JSON.stringify(payload)],
-  );
+  await enqueueCampaignWebhook(client, 'milestone_released', ev.campaignId, ev.eventId, payload);
 }
