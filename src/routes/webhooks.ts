@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { verifySignedRequest } from '../lib/auth.js';
 import { notFound, writeRateLimits } from '../lib/http.js';
 import { dateTime, errorResponse } from '../lib/openapi.js';
+import { WEBHOOK_EVENT_TYPES } from '../webhooks/deliveries.js';
 
 /** Rejects URLs that would let a subscriber point a webhook at internal services. */
 function isPrivateHost(rawHost: string): boolean {
@@ -25,16 +26,19 @@ function isPrivateHost(rawHost: string): boolean {
     (a === 100 && b >= 64 && b <= 127)
   );
 }
+import { dateTime, errorResponse, jsonSchema, nullableString } from '../lib/openapi.js';
+import { isPrivateHostname } from '../lib/private-network.js';
 
 const campaignParam = z.object({ campaignId: z.coerce.bigint().nonnegative() });
+const webhookIdParam = z.object({ id: z.uuid() });
 
-/** Campaign-scoped webhook subscriptions for milestone release notifications. */
+/** Campaign-scoped webhook subscriptions for selected campaign events. */
 export async function webhookRoutes(app: FastifyInstance) {
   const webhookUrl = z.url().refine((value) => {
     const url = new URL(value);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
     if (url.username || url.password) return false;
-    return app.config.WEBHOOK_ALLOW_PRIVATE_URLS || !isPrivateHost(url.hostname);
+    return app.config.WEBHOOK_ALLOW_PRIVATE_URLS || !isPrivateHostname(url.hostname);
   }, 'must be an http(s) URL without embedded credentials or a private host');
 
   app.post(
@@ -43,9 +47,11 @@ export async function webhookRoutes(app: FastifyInstance) {
       config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
+        summary: "Subscribe a URL to selected events for a campaign",
+        params: jsonSchema(campaignParam),
         summary: "Subscribe a URL to a campaign's milestone releases",
         description:
-          'The URL receives a POST for each milestone released on this campaign. Each address may subscribe once per campaign. Requires a wallet signature from the campaign creator (purpose webhooks:subscribe, bound to the campaign id).',
+          'The URL receives a POST for each selected event on this campaign. If eventTypes is omitted, it receives milestone releases only. Each address may subscribe once per campaign. Requires a wallet signature from the campaign creator (purpose webhooks:subscribe, bound to the campaign id).',
         body: {
           type: 'object',
           required: ['url'],
@@ -55,8 +61,19 @@ export async function webhookRoutes(app: FastifyInstance) {
               format: 'uri',
               description: 'http(s) URL without credentials or a private host',
             },
+            eventTypes: {
+              type: 'array',
+              minItems: 1,
+              uniqueItems: true,
+              items: { type: 'string', enum: WEBHOOK_EVENT_TYPES },
+              description:
+                'Events to receive. Defaults to milestone_released for existing-client compatibility.',
+            },
           },
-          example: { url: 'https://hooks.example.org/aidline/milestones' },
+          example: {
+            url: 'https://hooks.example.org/aidline/milestones',
+            eventTypes: ['donation', 'milestone_released', 'cancellation', 'refund'],
+          },
         },
         response: {
           201: {
@@ -66,6 +83,7 @@ export async function webhookRoutes(app: FastifyInstance) {
               campaignId: { type: 'string' },
               url: { type: 'string' },
               createdAt: dateTime,
+              eventTypes: { type: 'array', items: { type: 'string', enum: WEBHOOK_EVENT_TYPES } },
             },
           },
           400: errorResponse('The URL is missing, malformed or not allowed'),
@@ -94,7 +112,18 @@ export async function webhookRoutes(app: FastifyInstance) {
         });
       }
 
-      const { url } = z.object({ url: webhookUrl }).parse(req.body);
+      const { url, eventTypes } = z
+        .object({
+          url: webhookUrl,
+          eventTypes: z
+            .array(z.enum(WEBHOOK_EVENT_TYPES))
+            .min(1)
+            .max(WEBHOOK_EVENT_TYPES.length)
+            .refine((types) => new Set(types).size === types.length, 'must not contain duplicates')
+            .optional(),
+        })
+        .parse(req.body);
+      const selectedEventTypes = eventTypes ?? ['milestone_released'];
       const campaign = await app.db.query<{ creator: string }>(
         'SELECT creator FROM campaigns WHERE id = $1',
         [id],
@@ -119,11 +148,12 @@ export async function webhookRoutes(app: FastifyInstance) {
       }
 
       const { rows } = await app.db.query(
-        `INSERT INTO webhook_subscriptions (id, campaign_id, url)
-         VALUES (gen_random_uuid(), $1, $2)
+        `INSERT INTO webhook_subscriptions (id, campaign_id, url, event_types)
+         VALUES (gen_random_uuid(), $1, $2, $3)
          ON CONFLICT (campaign_id, url) DO NOTHING
-         RETURNING id, campaign_id AS "campaignId", url, created_at AS "createdAt"`,
-        [id, url],
+         RETURNING id, campaign_id AS "campaignId", url, created_at AS "createdAt",
+                   event_types AS "eventTypes"`,
+        [id, url, selectedEventTypes],
       );
       if (!rows[0]) {
         return reply.code(409).send({
@@ -140,6 +170,7 @@ export async function webhookRoutes(app: FastifyInstance) {
     {
       schema: {
         tags: ['webhooks'],
+        params: jsonSchema(campaignParam),
         summary: "List a campaign's webhook subscriptions (creator only)",
         description:
           'Returns subscriptions without their URLs. Requires a wallet signature from the campaign creator bound to this campaign id.',
@@ -155,6 +186,10 @@ export async function webhookRoutes(app: FastifyInstance) {
                     id: { type: 'string', format: 'uuid' },
                     campaignId: { type: 'string' },
                     createdAt: dateTime,
+                    eventTypes: {
+                      type: 'array',
+                      items: { type: 'string', enum: WEBHOOK_EVENT_TYPES },
+                    },
                   },
                 },
               },
@@ -199,7 +234,8 @@ export async function webhookRoutes(app: FastifyInstance) {
       }
 
       const { rows } = await app.db.query(
-        `SELECT id, campaign_id AS "campaignId", created_at AS "createdAt"
+        `SELECT id, campaign_id AS "campaignId", event_types AS "eventTypes",
+                created_at AS "createdAt"
            FROM webhook_subscriptions WHERE campaign_id = $1 ORDER BY created_at, id`,
         [id],
       );
@@ -213,6 +249,7 @@ export async function webhookRoutes(app: FastifyInstance) {
       config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
+        params: jsonSchema(webhookIdParam),
         summary: 'Delete a webhook subscription (campaign creator or admin only)',
         description:
           'Requires a wallet signature bound to the subscription campaign id (x-stellar-campaign). Allowed for the campaign creator and the configured admin wallet.',
@@ -276,7 +313,28 @@ export async function webhookRoutes(app: FastifyInstance) {
         summary: 'List delivery attempts for a webhook subscription (creator only)',
         description:
           'Requires a wallet signature from the campaign creator. Use the campaign id of the subscription as x-stellar-campaign.',
+        params: jsonSchema(webhookIdParam),
         response: {
+          200: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    status: { type: 'string', enum: ['pending', 'delivered', 'failed'] },
+                    attempts: { type: 'integer' },
+                    payload: { type: 'object', additionalProperties: true },
+                    lastError: nullableString,
+                    nextAttemptAt: dateTime,
+                    createdAt: dateTime,
+                  },
+                },
+              },
+            },
+          },
           401: errorResponse('A valid wallet signature bound to the campaign is required'),
           403: errorResponse('Only the campaign creator may read delivery history'),
           404: errorResponse('The subscription does not exist'),

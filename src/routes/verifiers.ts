@@ -5,6 +5,8 @@ import { verifySignedRequest } from '../lib/auth.js';
 import { JSON_BODY_LIMIT, pagination, stellarAddress, writeRateLimits } from '../lib/http.js';
 import {
   amount,
+  dateTime,
+  documentRoute,
   errorResponse,
   nullableDateTime,
   nullableString,
@@ -171,7 +173,37 @@ export async function verifierRoutes(app: FastifyInstance) {
    * `add_verifier` on chain, at which point the indexer flips `active` and the
    * row leaves this list. Access is limited to the configured admin wallet.
    */
-  app.get('/verifiers/applications', async (req, reply) => {
+  const verifierApplication = {
+    type: 'object',
+    properties: {
+      address: { type: 'string' },
+      orgName: { type: 'string' },
+      website: nullableString,
+      country: { type: 'string' },
+      description: { type: 'string' },
+      appliedAt: dateTime,
+    },
+  } as const;
+  const applicationsDocs = documentRoute({
+    tag: 'verifiers',
+    summary: 'The admin review queue of verifier applications',
+    description:
+      'Applications waiting for the admin to add the verifier on chain, oldest first. Only the configured admin wallet can read it, so the request must be signed by that wallet.',
+    querystring: pagination,
+    response: {
+      200: {
+        type: 'object',
+        properties: {
+          items: { type: 'array', items: verifierApplication },
+          total: { type: 'integer' },
+        },
+      },
+      401: errorResponse('A valid signature from the admin wallet is required'),
+      403: errorResponse('The admin wallet is not configured, or the signer is not the admin'),
+    },
+  });
+
+  app.get('/verifiers/applications', applicationsDocs, async (req, reply) => {
     if (!app.config.ADMIN_WALLET_ADDRESS) {
       return reply
         .code(403)
@@ -200,7 +232,42 @@ export async function verifierRoutes(app: FastifyInstance) {
     return { items: rows, total: totals[0]?.count ?? 0 };
   });
 
-  app.get('/verifiers/:address', async (req) => {
+  const profileDocs = documentRoute({
+    tag: 'verifiers',
+    summary: 'A verifier profile, with the contract track record when it can be read',
+    params: z.object({ address: stellarAddress }),
+    response: {
+      200: {
+        type: 'object',
+        properties: {
+          address: { type: 'string' },
+          active: { type: 'boolean' },
+          orgName: nullableString,
+          website: nullableString,
+          country: nullableString,
+          description: nullableString,
+          appliedAt: nullableDateTime,
+          bondAmount: amount,
+          everSlashed: { type: 'boolean' },
+          deregisteredAt: nullableDateTime,
+          contractStats: {
+            type: 'object',
+            description: "The contract's own counts. Left out when the contract cannot be read.",
+            properties: {
+              campaignsAssigned: { type: 'integer' },
+              milestonesApproved: { type: 'integer' },
+              campaignsCompleted: { type: 'integer' },
+              campaignsCancelled: { type: 'integer' },
+              totalSlashed: amount,
+            },
+          },
+        },
+      },
+      400: errorResponse('The address is not a Stellar account'),
+    },
+  });
+
+  app.get('/verifiers/:address', profileDocs, async (req) => {
     const { address } = z.object({ address: stellarAddress }).parse(req.params);
     const [{ rows }, stats] = await Promise.all([
       app.db.query(
@@ -278,7 +345,43 @@ export async function verifierRoutes(app: FastifyInstance) {
 
   // #12: list campaigns a verifier oversees, with milestone counts so their track record
   // is visible without a second request to each campaign.
-  app.get('/verifiers/:address/campaigns', async (req) => {
+  const verifierCampaigns = documentRoute({
+    tag: 'verifiers',
+    summary: 'Campaigns a verifier oversees, with milestone counts',
+    params: z.object({ address: stellarAddress }),
+    response: {
+      200: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                kind: { type: 'string', enum: ['emergency', 'climate'] },
+                status: { type: 'string', enum: ['active', 'completed', 'cancelled', 'expired'] },
+                creator: { type: 'string' },
+                goal: amount,
+                raised: amount,
+                released: amount,
+                deadline: dateTime,
+                createdAt: dateTime,
+                milestoneCount: { type: 'integer' },
+                milestonesReleased: { type: 'integer' },
+                title: nullableString,
+                location: nullableString,
+                organizer: nullableString,
+              },
+            },
+          },
+        },
+      },
+      400: errorResponse('The address is not a Stellar account'),
+    },
+  });
+
+  app.get('/verifiers/:address/campaigns', verifierCampaigns, async (req) => {
     const { address } = z.object({ address: stellarAddress }).parse(req.params);
     const { rows } = await app.db.query(
       `SELECT c.id, c.kind,

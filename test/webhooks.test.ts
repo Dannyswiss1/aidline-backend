@@ -9,7 +9,16 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/pool.js';
 import { Indexer, type EventSource } from '../src/indexer/indexer.js';
 import type { ChainCampaign } from '../src/stellar/contract.js';
-import { httpSend, processDueDeliveries, type SendResult } from '../src/webhooks/dispatcher.js';
+import {
+  createHttpSend,
+  processDueDeliveries,
+  type SendResult,
+} from '../src/webhooks/dispatcher.js';
+  httpSend,
+  processDueDeliveries,
+  type SendResult,
+} from '../src/webhooks/dispatcher.js';
+import { pruneOldWebhookDeliveries } from '../src/webhooks/deliveries.js';
 import { chainCampaign, CONTRACT_ID, events, resetDb, setupApp, signRequest } from './helpers.js';
 
 const { app, db } = (await setupApp()) as {
@@ -238,6 +247,117 @@ describe('webhook subscriptions', () => {
     });
   });
 
+  it('queues only selected event types and defaults subscriptions to releases', async () => {
+    const defaultSubscription = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
+      payload: { url: 'https://example.org/releases-only' },
+    });
+    expect(defaultSubscription.statusCode).toBe(201);
+    expect(defaultSubscription.json().eventTypes).toEqual(['milestone_released']);
+
+    const allEvents = ['donation', 'milestone_released', 'cancellation', 'refund'];
+    const selectedSubscription = await app.inject({
+      method: 'POST',
+      url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
+      payload: { url: 'https://example.org/all-events', eventTypes: allEvents },
+    });
+    expect(selectedSubscription.statusCode).toBe(201);
+    expect(selectedSubscription.json().eventTypes).toEqual(allEvents);
+
+    const donor = creatorKeypair.publicKey();
+    const chain = new FakeChain();
+    const campaign = chainCampaign({ id: 7n, creator: donor });
+    chain.campaigns.set(campaign.id, campaign);
+    chain.pages.push([
+      events.donated(7n, donor, 100n),
+      events.released(7n, 0, 300n, 'ipfs://proof'),
+      events.cancelled(7n),
+      events.refunded(7n, donor, 50n),
+    ]);
+    await new Indexer({
+      db,
+      source: chain,
+      contract: chain,
+      contractId: CONTRACT_ID,
+      pollMs: 60_000,
+      log: app.log,
+    }).syncOnce();
+
+    const { rows } = await db.query(
+      `SELECT s.url, d.payload
+       FROM webhook_deliveries d
+       JOIN webhook_subscriptions s ON s.id = d.subscription_id
+       ORDER BY s.url, d.event_id`,
+    );
+    const selected = rows.filter((row) => row.url === 'https://example.org/all-events');
+    const defaults = rows.filter((row) => row.url === 'https://example.org/releases-only');
+    expect(selected.map((row) => row.payload.event).sort()).toEqual([...allEvents].sort());
+    expect(defaults.map((row) => row.payload.event)).toEqual(['milestone_released']);
+    expect((await app.inject({
+      url: '/campaigns/7/webhooks',
+      headers: signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' }),
+    })).json().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ eventTypes: ['milestone_released'] }),
+        expect.objectContaining({ eventTypes: allEvents }),
+      ]),
+    );
+  });
+
+  it('rejects unknown and duplicate webhook event types', async () => {
+    for (const eventTypes of [['unknown'], ['donation', 'donation']]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
+        payload: { url: `https://example.org/${eventTypes.length}`, eventTypes },
+      });
+      expect(res.statusCode).toBe(400);
+    }
+  it('prunes expired history but keeps each subscription latest result and pending deliveries', async () => {
+    const subscriptionIds: string[] = [];
+    for (const url of [
+      'https://example.org/older-history',
+      'https://example.org/latest-only',
+      'https://example.org/pending-history',
+    ]) {
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO webhook_subscriptions (id, campaign_id, url)
+         VALUES (gen_random_uuid(), 7, $1)
+         RETURNING id`,
+        [url],
+      );
+      subscriptionIds.push(rows[0]!.id);
+    }
+
+    await db.query(
+      `INSERT INTO webhook_deliveries
+         (id, subscription_id, event_id, campaign_id, payload, status, created_at)
+       VALUES
+         (gen_random_uuid(), $1, 'older', 7, '{}', 'delivered', now() - interval '120 days'),
+         (gen_random_uuid(), $1, 'newer', 7, '{}', 'failed', now() - interval '100 days'),
+         (gen_random_uuid(), $1, 'recent', 7, '{}', 'delivered', now() - interval '10 days'),
+         (gen_random_uuid(), $2, 'latest-only', 7, '{}', 'failed', now() - interval '100 days'),
+         (gen_random_uuid(), $3, 'pending-old', 7, '{}', 'pending', now() - interval '120 days'),
+         (gen_random_uuid(), $3, 'completed-old', 7, '{}', 'delivered', now() - interval '130 days')`,
+      subscriptionIds,
+    );
+
+    expect(await pruneOldWebhookDeliveries(db, 90)).toBe(3);
+    const { rows } = await db.query<{ event_id: string; status: string }>(
+      'SELECT event_id, status FROM webhook_deliveries ORDER BY event_id',
+    );
+    expect(rows).toEqual([
+      { event_id: 'latest-only', status: 'failed' },
+      { event_id: 'newer', status: 'failed' },
+      { event_id: 'pending-old', status: 'pending' },
+      { event_id: 'recent', status: 'delivered' },
+    ]);
+  });
+
   it('retries failures with backoff and logs the last error', async () => {
     await app.inject({
       method: 'POST',
@@ -352,7 +472,8 @@ describe('webhook subscriptions', () => {
       });
       expect(sub.statusCode).toBe(201);
       await indexRelease(chainCampaign({ id: 7n }));
-      const result = await processDueDeliveries(db, httpSend, log, 3);
+      const send = createHttpSend({ allowPrivate: true });
+      const result = await processDueDeliveries(db, send, log, 3);
       expect(result.delivered).toBe(1);
       expect(received).toHaveLength(1);
       expect(JSON.parse(received[0]?.body ?? '{}')).toMatchObject({
@@ -363,6 +484,28 @@ describe('webhook subscriptions', () => {
       void sub;
     } finally {
       await localApp.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('sets x-aidline-event to the event type for every supported webhook', async () => {
+    const received: string[] = [];
+    const server = createServer((req, res) => {
+      received.push(String(req.headers['x-aidline-event']));
+      req.resume();
+      res.writeHead(200).end('ok');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const eventTypes = ['donation', 'milestone_released', 'cancellation', 'refund'];
+      for (const event of eventTypes) {
+        expect(await httpSend(`http://127.0.0.1:${port}/hook`, { event })).toMatchObject({
+          ok: true,
+        });
+      }
+      expect(received).toEqual(eventTypes);
+    } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

@@ -1,5 +1,10 @@
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+
 import type { Db } from '../db/pool.js';
 import { webhookDeliveries } from '../metrics.js';
+import { isPrivateAddress } from '../lib/private-network.js';
+import { pruneOldWebhookDeliveries } from './deliveries.js';
 
 /**
  * Delivery worker for campaign webhooks. It runs on its own timer and only
@@ -11,6 +16,8 @@ const BASE_RETRY_MS = 1000;
 const MAX_RETRY_MS = 5 * 60_000;
 const BATCH_SIZE = 50;
 const REQUEST_TIMEOUT_MS = 5000;
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_RETRY_MS = 5 * 60 * 1000;
 
 export interface DeliveryLogger {
   info(msg: string, ...args: unknown[]): void;
@@ -35,13 +42,22 @@ interface DueDelivery {
 
 /** Default sender: one JSON POST per delivery with a bounded timeout. */
 export async function httpSend(url: string, payload: unknown): Promise<SendResult> {
+  const event =
+    payload !== null &&
+    typeof payload === 'object' &&
+    'event' in payload &&
+    typeof payload.event === 'string'
+      ? payload.event
+      : null;
+  if (!event) return { ok: false, error: 'Webhook payload is missing an event type' };
+
   try {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'user-agent': 'aidline-webhook/1.0',
-        'x-aidline-event': 'milestone_released',
+        'x-aidline-event': event,
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -50,8 +66,59 @@ export async function httpSend(url: string, payload: unknown): Promise<SendResul
     return { ok: true, status: res.status };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
+/** Resolves a host name to its addresses. Injected so tests never need real DNS. */
+export type HostResolver = (hostname: string) => Promise<{ address: string }[]>;
+
+const resolveHost: HostResolver = (hostname) => lookup(hostname, { all: true, verbatim: true });
+
+/**
+ * #232: the subscription URL is checked when it is created, but a name can resolve to a private
+ * address and DNS can change after subscribing. So the host is resolved again before each
+ * delivery, and every address it returns must be public. Nothing resolving is also refused.
+ */
+export async function assertPublicDestination(
+  url: string,
+  resolve: HostResolver = resolveHost,
+): Promise<void> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) ? [{ address: host }] : await resolve(host);
+  if (addresses.length === 0) throw new Error(`no address found for ${host}`);
+  if (addresses.some(({ address }) => isPrivateAddress(address))) {
+    throw new Error(`${host} resolves to a private address`);
   }
 }
+
+export interface HttpSendOptions {
+  /** Development and tests only: lets deliveries reach private and loopback addresses. */
+  allowPrivate: boolean;
+  resolve?: HostResolver;
+}
+
+/** Builds the sender: one JSON POST per delivery with a bounded timeout. */
+export function createHttpSend({ allowPrivate, resolve }: HttpSendOptions): SendFn {
+  return async (url, payload) => {
+    try {
+      if (!allowPrivate) await assertPublicDestination(url, resolve);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'user-agent': 'aidline-webhook/1.0',
+          'x-aidline-event': 'milestone_released',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+      return { ok: true, status: res.status };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+}
+
+/** The default sender. It refuses private destinations. */
+export const httpSend: SendFn = createHttpSend({ allowPrivate: false });
 
 export interface ProcessResult {
   attempted: number;
@@ -161,8 +228,10 @@ export function startWebhookDispatcher(
   log: DeliveryLogger,
   maxAttempts: number,
   pollMs: number,
+  retentionDays: number,
   send: SendFn = httpSend,
 ): NodeJS.Timeout {
+  let nextCleanupAt = 0;
   const tick = async () => {
     try {
       const result = await processDueDeliveries(db, send, log, maxAttempts);
@@ -170,6 +239,16 @@ export function startWebhookDispatcher(
         log.info(
           `webhook batch: ${result.delivered} delivered, ${result.retried} retried, ${result.failed} failed`,
         );
+      }
+      if (Date.now() >= nextCleanupAt) {
+        try {
+          const removed = await pruneOldWebhookDeliveries(db, retentionDays);
+          if (removed) log.info(`pruned ${removed} expired webhook delivery record(s)`);
+          nextCleanupAt = Date.now() + CLEANUP_INTERVAL_MS;
+        } catch (err) {
+          nextCleanupAt = Date.now() + CLEANUP_RETRY_MS;
+          log.error({ err }, 'webhook delivery cleanup failed; will retry');
+        }
       }
     } catch (err) {
       log.error({ err }, 'webhook dispatcher tick failed; will retry');

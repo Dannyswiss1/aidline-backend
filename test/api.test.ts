@@ -213,6 +213,7 @@ describe('API', () => {
       raised: '600',
       minDonation: '250',
       donorCount: 1,
+      refundCount: 0,
       metadata: { title: metadata.title, organizer: metadata.organizer },
     });
 
@@ -228,6 +229,25 @@ describe('API', () => {
     const history = (await app.inject({ url: `/donors/${donor}` })).json();
     expect(history).toMatchObject({ totalDonated: '600', campaignsSupported: 1 });
     expect(history.donations[0].campaignTitle).toBe(metadata.title);
+  });
+
+  // #231: refundCount counts the distinct donors who have reclaimed a refund.
+  it('counts the donors who have reclaimed a refund from a cancelled campaign', async () => {
+    const alice = account();
+    const bob = account();
+    const campaign = chainCampaign({ status: 'cancelled', raised: 1000n });
+    await index(campaign, [
+      events.created(0n, campaign.creator),
+      events.donated(0n, alice, 400n),
+      events.donated(0n, bob, 600n),
+      events.refunded(0n, alice, 400n),
+    ]);
+
+    const list = (await app.inject({ url: '/campaigns?status=cancelled' })).json();
+    expect(list.items[0]).toMatchObject({ donorCount: 2, refundCount: 1 });
+
+    const detail = (await app.inject({ url: '/campaigns/0' })).json();
+    expect(detail).toMatchObject({ donorCount: 2, refundCount: 1 });
   });
 
   it('reports campaigns past their deadline as expired', async () => {
@@ -388,7 +408,7 @@ describe('API', () => {
     const campaign = chainCampaign({ metadataUri: meta.uri, raised: 600n, released: 300n });
     await index(campaign, [
       events.created(0n, campaign.creator),
-      events.released(0n, 0, 300n, 'ipfs://p'),
+      events.released(0n, 0, 300n, 'ipfs://p', 25n),
     ]);
     const { items } = (await app.inject({ url: '/releases' })).json();
     expect(items).toEqual([
@@ -396,10 +416,31 @@ describe('API', () => {
         campaignId: '0',
         index: 0,
         amount: '300',
+        fee: '25',
+        netAmount: '275',
         campaignTitle: metadata.title,
         kind: 'emergency',
       }),
     ]);
+    expect((await app.inject({ url: '/campaigns/0' })).json().milestones[0]).toMatchObject({
+      fee: '25',
+      netAmount: '275',
+    });
+    expect((await app.inject({ url: '/campaigns/0/releases' })).json().items[0]).toMatchObject({
+      fee: '25',
+      netAmount: '275',
+    });
+  });
+
+  it('returns a zero fee and the full amount for a legacy release', async () => {
+    const campaign = chainCampaign({ raised: 600n, released: 300n });
+    await index(campaign, [
+      events.created(0n, campaign.creator),
+      events.releasedLegacy(0n, 0, 300n, 'ipfs://legacy-proof'),
+    ]);
+
+    const { items } = (await app.inject({ url: '/releases' })).json();
+    expect(items[0]).toMatchObject({ amount: '300', fee: '0', netAmount: '300' });
   });
 
   it('lists refunds for a campaign paginated newest first', async () => {

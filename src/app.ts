@@ -26,6 +26,7 @@ import { metaRoutes } from './routes/meta.js';
 import { metadataRoutes } from './routes/metadata.js';
 import { proofRoutes } from './routes/proofs.js';
 import { releaseRoutes } from './routes/releases.js';
+import { sponsorRoutes } from './routes/sponsors.js';
 import { verifierRoutes } from './routes/verifiers.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import type { VerifierStatsReader } from './stellar/contract.js';
@@ -57,6 +58,12 @@ export interface AppServices {
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   version: string;
 };
+
+/** Last path segment reduced to characters that are safe inside a quoted header value (#273). */
+function safeDownloadName(key: string): string {
+  const base = (key.split('/').pop() ?? '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  return base || 'download';
+}
 
 export async function buildApp(
   config: Config,
@@ -138,7 +145,11 @@ export async function buildApp(
   }
   await app.register(cors, { origin: config.corsOrigins });
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
-  await app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 5 } });
+  // Form fields are capped too: the proof form has three fields, and the note is at most 2000
+  // characters, so the 8 KB field limit leaves room for multi-byte text (#272).
+  await app.register(multipart, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 10, fieldSize: 8 * 1024, fieldNameSize: 100 },
+  });
 
   app.addHook('onResponse', (req, reply, done) => {
     req.log.info(
@@ -197,10 +208,15 @@ export async function buildApp(
     const key = (req.params as { '*': string })['*'];
     const object = await app.storage.get(key);
     if (!object) return notFound(reply, 'file');
-    return reply
+    reply
       .header('content-type', object.contentType)
-      .header('cache-control', 'public, max-age=31536000, immutable')
-      .send(object.body);
+      .header('cache-control', 'public, max-age=31536000, immutable');
+    // Images stay inline. Anything else, such as a PDF, downloads, so a document never
+    // runs scripts or opens links on the API origin (#273).
+    if (!object.contentType.startsWith('image/')) {
+      reply.header('content-disposition', `attachment; filename="${safeDownloadName(key)}"`);
+    }
+    return reply.send(object.body);
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -280,6 +296,7 @@ export async function buildApp(
   await app.register(releaseRoutes);
   await app.register(verifierRoutes);
   await app.register(donorRoutes);
+  await app.register(sponsorRoutes);
   await app.register(alertRoutes);
   await app.register(webhookRoutes);
   await app.register(eventRoutes);

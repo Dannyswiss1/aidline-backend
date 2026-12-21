@@ -58,10 +58,11 @@ Read by `src/routes/metadata.ts` (`GET /metadata/:id`), `src/routes/campaigns.ts
 - `created_at` TIMESTAMPTZ, NOT NULL, default `now()`.
 - `organizer` TEXT, nullable. Added by migration 002. The name of the organisation raising the money.
 - `search_vector` TSVECTOR, generated and stored. Built from `title` (weight A), `summary` (B), `location` (C) and `organizer` (D), and indexed with GIN. Read by the `search` filter of `GET /campaigns`.
+- `alert_id` TEXT, nullable, references `gdacs_alerts(id)`. Identifies the GDACS alert this campaign's metadata is associated with.
 
 ### `milestone_releases`
 
-Written by `src/indexer/store.ts` for each `milestone_released` event. In the same transaction, `src/webhooks/deliveries.ts` queues a webhook delivery for each subscription on the campaign.
+Written by `src/indexer/store.ts` for each `milestone_released` event. In the same transaction, `src/webhooks/deliveries.ts` queues a delivery for subscriptions that selected this event.
 
 Read by `src/routes/campaigns.ts` (the campaign detail, the CSV export and `GET /campaigns/:id/releases`), `src/routes/releases.ts`, `src/routes/events.ts`, `src/indexer/stats.ts` and `src/indexer/stats-backfill.ts`.
 
@@ -69,6 +70,7 @@ Read by `src/routes/campaigns.ts` (the campaign detail, the CSV export and `GET 
 - `campaign_id` BIGINT, NOT NULL, references `campaigns(id)`.
 - `index` INTEGER, NOT NULL. The milestone number. Unique together with `campaign_id`.
 - `amount` NUMERIC(39, 0), NOT NULL.
+- `fee` NUMERIC(39, 0), NOT NULL, default `0`. The fee decoded from the release event; older events use zero.
 - `proof_uri` TEXT, NOT NULL. The proof URI from the event, stored as it arrived.
 - `proof_id` UUID, nullable, references `proofs(id)`. Set only when `proof_uri` points at a proof this server created.
 - `ledger` INTEGER, NOT NULL.
@@ -391,12 +393,13 @@ Read by `src/routes/webhooks.ts` (the list for a campaign), `src/webhooks/delive
 - `campaign_id` BIGINT, NOT NULL, references `campaigns(id)`, deleted with the campaign.
 - `url` TEXT, NOT NULL. The URL to call.
 - `created_at` TIMESTAMPTZ, NOT NULL, default `now()`.
+- `event_types` TEXT[], NOT NULL, default `['milestone_released']`. The event types sent to this subscription.
 
 A campaign and a URL pair is unique.
 
 ### `webhook_deliveries`
 
-Written by `src/webhooks/deliveries.ts` (`enqueueReleaseWebhook`), which runs inside the indexer's transaction for a `milestone_released` event. The dispatcher then updates `attempts`, `status`, `next_attempt_at` and `last_error`.
+Written by `src/webhooks/deliveries.ts`, which queues selected donation, release, cancellation and refund events inside the indexer's transaction. The dispatcher then updates `attempts`, `status`, `next_attempt_at` and `last_error`.
 
 Read by `src/webhooks/dispatcher.ts` (for pending deliveries that are due) and `src/routes/webhooks.ts` (`GET /webhooks/:id/deliveries`).
 

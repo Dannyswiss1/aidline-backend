@@ -77,6 +77,67 @@ describe('GDACS alerts', () => {
     expect(orange.items[0].id).toBe('gdacs-tc-1002');
   });
 
+  it('filters alerts by country and event type and links campaigns from metadata', async () => {
+    await pollGdacs(db, 'https://feed.test', fakeFetch(fixture));
+    const metadata = await app.inject({
+      method: 'POST',
+      url: '/metadata',
+      payload: {
+        title: 'Bangladesh flood campaign',
+        summary: 'Help families recover after the flood',
+        description: 'Support relief supplies for the affected families in Bangladesh.',
+        location: 'Sylhet',
+        alertId: 'gdacs-fl-1001',
+      },
+    });
+    expect(metadata.statusCode).toBe(201);
+    const { id, uri } = metadata.json();
+    expect((await app.inject({ url: `/metadata/${id}` })).json().alertId).toBe('gdacs-fl-1001');
+
+    const campaign = chainCampaign({ id: 33n, metadataUri: uri });
+    const chain = new FakeChain();
+    chain.campaigns.set(campaign.id, campaign);
+    chain.pages.push([events.created(campaign.id, campaign.creator)]);
+    await new Indexer({
+      db,
+      source: chain,
+      contract: chain,
+      contractId: CONTRACT_ID,
+      pollMs: 60_000,
+      log: app.log,
+    }).syncOnce();
+
+    const filtered = await app.inject({ url: '/alerts?country=bangladesh&eventType=flood' });
+    expect(filtered.statusCode).toBe(200);
+    expect(filtered.json().items).toHaveLength(1);
+    expect(filtered.json().items[0]).toMatchObject({
+      id: 'gdacs-fl-1001',
+      campaignIds: ['33'],
+    });
+    expect(
+      (await app.inject({ url: '/alerts?country=Bangladesh&eventType=cyclone' })).json().items,
+    ).toHaveLength(0);
+    expect(
+      (await app.inject({ url: '/alerts?eventType=not-a-type' })).json().items,
+    ).toHaveLength(0);
+  });
+
+  it('rejects metadata linked to an unknown alert', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/metadata',
+      payload: {
+        title: 'Bangladesh flood campaign',
+        summary: 'Help families recover after the flood',
+        description: 'Support relief supplies for the affected families in Bangladesh.',
+        location: 'Sylhet',
+        alertId: 'unknown-alert',
+      },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ error: 'not_found', message: 'alert not found' });
+  });
+
   it('surfaces a failing feed as an error from a single poll', async () => {
     await expect(pollGdacs(db, 'https://feed.test', fakeFetch('nope', 503))).rejects.toThrow(
       'HTTP 503',

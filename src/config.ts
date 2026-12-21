@@ -55,6 +55,7 @@ export const configSchema = z.object({
   // Webhook delivery worker.
   WEBHOOK_POLL_MS: z.coerce.number().int().min(1000).default(5000),
   WEBHOOK_MAX_ATTEMPTS: z.coerce.number().int().min(1).default(5),
+  WEBHOOK_DELIVERY_RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
   WEBHOOK_ALLOW_PRIVATE_URLS: falseBool,
   // Maximum webhook subscriptions a single campaign may hold (#252).
   WEBHOOK_MAX_PER_CAMPAIGN: z.coerce.number().int().min(1).default(20),

@@ -56,6 +56,8 @@ const release = {
     campaignId: { type: 'string' },
     index: { type: 'integer' },
     amount,
+    fee: amount,
+    netAmount: amount,
     txHash: { type: 'string' },
     releasedAt: { type: 'string', format: 'date-time' },
     proofUri: nullableString,
@@ -115,7 +117,8 @@ async function loadReleases(
   q: { limit: number; offset: number },
 ): Promise<{ items: unknown[] }> {
   const { rows } = await app.db.query(
-    `SELECT r.campaign_id AS "campaignId", r.index, r.amount, r.tx_hash AS "txHash",
+    `SELECT r.campaign_id AS "campaignId", r.index, r.amount, r.fee,
+          r.amount - r.fee AS "netAmount", r.tx_hash AS "txHash",
           r.created_at AS "releasedAt", r.proof_uri AS "proofUri",
           c.kind, c.verifier, v.org_name AS "verifierName",
           m.title AS "campaignTitle", m.location, m.organizer,

@@ -3,7 +3,15 @@ import { z } from 'zod';
 
 import { csvDocument, csvRow } from '../lib/csv.js';
 import { notFound, pagination } from '../lib/http.js';
-import { documentRoute } from '../lib/openapi.js';
+import {
+  amount,
+  dateTime,
+  documentRoute,
+  errorResponse,
+  nullableDateTime,
+  nullableString,
+  proofFile,
+} from '../lib/openapi.js';
 import { PROOF_USED_BY_RELEASE } from '../lib/proof-usage.js';
 
 function toRelativePath(value: string): string | null {
@@ -101,6 +109,7 @@ const CAMPAIGN_COLUMNS = `
   c.min_donation AS "minDonation", c.deadline, c.metadata_uri AS "metadataUri",
   c.created_at AS "createdAt",
   COALESCE(dc.donor_count, 0) AS "donorCount",
+  COALESCE(rc.refund_count, 0) AS "refundCount",
   CASE WHEN m.id IS NULL THEN NULL ELSE json_build_object(
     'title', m.title, 'summary', m.summary, 'location', m.location, 'organizer', m.organizer,
     'category', m.category, 'imageUrl', m.image_url
@@ -112,6 +121,17 @@ const DONOR_COUNTS_JOIN = `
     FROM donations
     GROUP BY campaign_id
   ) dc ON dc.campaign_id = c.id`;
+
+/**
+ * #231: distinct donors who have reclaimed a refund. With donorCount this shows refund progress
+ * after a cancellation.
+ */
+const REFUND_COUNTS_JOIN = `
+  LEFT JOIN (
+    SELECT campaign_id, count(DISTINCT donor)::int AS refund_count
+    FROM refunds
+    GROUP BY campaign_id
+  ) rc ON rc.campaign_id = c.id`;
 
 const CSV_HEADERS = [
   'type',
@@ -125,10 +145,197 @@ const CSV_HEADERS = [
   'proofUri',
 ].join(',');
 
+const notFoundCampaign = errorResponse('The campaign does not exist');
+
+/** A paged response, `{ items }`, of the given item schema. */
+function listOf(items: object) {
+  return { type: 'object', properties: { items: { type: 'array', items } } };
+}
+
+const metadataProps = {
+  title: { type: 'string' },
+  summary: { type: 'string' },
+  location: { type: 'string' },
+  organizer: nullableString,
+  category: nullableString,
+  imageUrl: nullableString,
+} as const;
+
+const campaignSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    kind: { type: 'string', enum: ['emergency', 'climate'] },
+    status: { type: 'string', enum: ['active', 'completed', 'cancelled', 'expired'] },
+    creator: { type: 'string' },
+    beneficiary: { type: 'string' },
+    verifier: { type: 'string' },
+    goal: amount,
+    raised: amount,
+    released: amount,
+    milestones: { type: 'array', items: amount, description: 'Amount of each milestone' },
+    milestonesReleased: { type: 'integer' },
+    deadline: dateTime,
+    metadataUri: { type: 'string' },
+    createdAt: dateTime,
+    donorCount: { type: 'integer', description: 'Distinct donors' },
+    refundCount: { type: 'integer', description: 'Distinct donors who have reclaimed a refund' },
+    metadata: { type: ['object', 'null'], properties: metadataProps },
+  },
+} as const;
+
+const proofRef = {
+  type: ['object', 'null'],
+  properties: {
+    id: { type: 'string', format: 'uuid' },
+    note: { type: 'string' },
+    files: { type: 'array', items: proofFile },
+  },
+} as const;
+
+const milestoneSchema = {
+  type: 'object',
+  properties: {
+    index: { type: 'integer' },
+    amount,
+    released: { type: 'boolean' },
+    releasedAt: nullableDateTime,
+    txHash: nullableString,
+    proofUri: nullableString,
+    proof: proofRef,
+  },
+} as const;
+
+const donationItem = {
+  type: 'object',
+  properties: {
+    donor: { type: 'string' },
+    amount,
+    txHash: { type: 'string' },
+    createdAt: dateTime,
+  },
+} as const;
+
+const releaseItem = {
+  type: 'object',
+  properties: {
+    index: { type: 'integer' },
+    amount,
+    proofUri: { type: 'string' },
+    txHash: { type: 'string' },
+    releasedAt: dateTime,
+    proof: proofRef,
+  },
+} as const;
+
+const proofItem = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', format: 'uuid' },
+    milestoneIndex: { type: 'integer' },
+    note: { type: 'string' },
+    files: { type: 'array', items: proofFile },
+    createdAt: dateTime,
+    usedByRelease: { type: 'boolean', description: 'Whether a milestone release uses this proof' },
+  },
+} as const;
+
+const pledgeItem = {
+  type: 'object',
+  properties: {
+    pledgeId: { type: 'string' },
+    donor: { type: 'string' },
+    pledgedAmount: amount,
+    pulledAmount: amount,
+    status: { type: 'string', enum: ['active', 'pulled', 'skipped', 'settled'] },
+    skippedReason: nullableString,
+    updatedAt: dateTime,
+  },
+} as const;
+
+const emergencyAdvanceItem = {
+  type: 'object',
+  properties: {
+    verifier: { type: 'string' },
+    milestoneIndex: { type: 'integer' },
+    amount,
+    txHash: { type: 'string' },
+    createdAt: dateTime,
+  },
+} as const;
+
+const verifierChangeItem = {
+  type: 'object',
+  properties: {
+    oldVerifier: { type: 'string' },
+    newVerifier: { type: 'string' },
+    txHash: { type: 'string' },
+    ledger: { type: 'integer' },
+    changedAt: dateTime,
+  },
+} as const;
+
+const slashedBondItem = {
+  type: 'object',
+  properties: {
+    verifier: { type: 'string' },
+    amount,
+    txHash: { type: 'string' },
+    ledger: { type: 'integer' },
+    slashedAt: dateTime,
+  },
+} as const;
+
 export async function campaignRoutes(app: FastifyInstance) {
   app.get(
     '/campaigns/:id/sponsor-pool',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'The sponsor pool balances and matches of one campaign',
+      params: campaignIdParam,
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            campaignId: { type: 'string' },
+            sponsor: nullableString,
+            sponsors: { type: 'array', items: { type: 'string' } },
+            deposited: amount,
+            matched: amount,
+            returned: amount,
+            remaining: amount,
+            deposits: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  sponsor: { type: 'string' },
+                  amount,
+                  ratioBps: { type: 'integer' },
+                  cap: amount,
+                },
+              },
+            },
+            matches: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  eventId: { type: 'string' },
+                  sponsor: { type: 'string' },
+                  donor: { type: 'string' },
+                  donationAmount: amount,
+                  matchedAmount: amount,
+                  txHash: { type: 'string' },
+                  createdAt: dateTime,
+                },
+              },
+            },
+          },
+        },
+        404: notFoundCampaign,
+      },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const campaignId = id.toString();
@@ -191,7 +398,21 @@ export async function campaignRoutes(app: FastifyInstance) {
 
   app.get(
     '/campaigns',
-    documentRoute({ tag: 'campaigns', querystring: listQuery }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Campaigns, filtered, searched, sorted and paged',
+      querystring: listQuery,
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            items: { type: 'array', items: campaignSchema },
+            total: { type: 'integer' },
+          },
+        },
+        400: errorResponse('A query value is invalid'),
+      },
+    }),
     async (req) => {
       const q = listQuery.parse(req.query);
       const where: string[] = [];
@@ -231,6 +452,7 @@ export async function campaignRoutes(app: FastifyInstance) {
        FROM campaigns c
        LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
        ${DONOR_COUNTS_JOIN}
+       ${REFUND_COUNTS_JOIN}
        ${whereSql}
        ORDER BY ${orderBy}
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -243,7 +465,29 @@ export async function campaignRoutes(app: FastifyInstance) {
 
   app.get(
     '/campaigns/:id',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'One campaign with its milestones, releases and emergency advances',
+      params: campaignIdParam,
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            ...campaignSchema.properties,
+            metadata: {
+              type: ['object', 'null'],
+              properties: { ...metadataProps, description: { type: 'string' } },
+            },
+            milestones: {
+              type: 'array',
+              items: milestoneSchema,
+            },
+            emergencyAdvances: { type: 'array', items: emergencyAdvanceItem },
+          },
+        },
+        404: notFoundCampaign,
+      },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const { rows } = await app.db.query(
@@ -251,6 +495,7 @@ export async function campaignRoutes(app: FastifyInstance) {
        FROM campaigns c
        LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
        ${DONOR_COUNTS_JOIN}
+       ${REFUND_COUNTS_JOIN}
        WHERE c.id = $1`,
         [id.toString()],
       );
@@ -258,7 +503,8 @@ export async function campaignRoutes(app: FastifyInstance) {
       if (!row) return notFound(reply, 'campaign');
 
       const releases = await app.db.query(
-        `SELECT r.index, r.amount, r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
+        `SELECT r.index, r.amount, r.fee, r.amount - r.fee AS "netAmount",
+              r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
               r.created_at AS "releasedAt",
               CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
                 'id', p.id, 'note', p.note, 'files', p.files) END AS proof
@@ -275,6 +521,8 @@ export async function campaignRoutes(app: FastifyInstance) {
           amount,
           released: Boolean(release),
           releasedAt: release?.releasedAt ?? null,
+          fee: release?.fee ?? null,
+          netAmount: release?.netAmount ?? null,
           txHash: release?.txHash ?? null,
           proofUri: release?.proofUri ?? null,
           proof: release?.proof ? normalizeProofFiles(release.proof, base) : null,
@@ -293,7 +541,13 @@ export async function campaignRoutes(app: FastifyInstance) {
 
   app.get(
     '/campaigns/:id/proofs',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Proof files uploaded for a campaign, by milestone',
+      params: campaignIdParam,
+      querystring: pagination,
+      response: { 200: listOf(proofItem), 404: notFoundCampaign },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id.toString()]);
@@ -317,7 +571,13 @@ export async function campaignRoutes(app: FastifyInstance) {
 
   app.get(
     '/campaigns/:id/donations',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Donations to a campaign, newest first',
+      params: campaignIdParam,
+      querystring: pagination,
+      response: { 200: listOf(donationItem), 404: notFoundCampaign },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const exists = await app.db.query('SELECT 1 FROM campaigns WHERE id = $1', [id.toString()]);
@@ -335,7 +595,13 @@ export async function campaignRoutes(app: FastifyInstance) {
 
   app.get(
     '/campaigns/:id/pledges',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Pledges made to a campaign and how much of each has been pulled',
+      params: campaignIdParam,
+      querystring: pagination,
+      response: { 200: listOf(pledgeItem) },
+    }),
     async (req) => {
       const { id } = campaignIdParam.parse(req.params);
       const q = pagination.parse(req.query);
@@ -363,7 +629,15 @@ export async function campaignRoutes(app: FastifyInstance) {
    */
   app.get(
     '/campaigns/:id/export.csv',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'CSV export of a campaign: donations, releases and refunds',
+      params: campaignIdParam,
+      response: {
+        200: { type: 'string', description: 'A CSV file, sent as text/csv' },
+        404: notFoundCampaign,
+      },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
 
@@ -456,7 +730,13 @@ export async function campaignRoutes(app: FastifyInstance) {
   // #1: list refunds for a campaign, newest first
   app.get(
     '/campaigns/:id/refunds',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Refunds paid out from a campaign, newest first',
+      params: campaignIdParam,
+      querystring: pagination,
+      response: { 200: listOf(donationItem), 404: notFoundCampaign },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const q = pagination.parse(req.query);
@@ -479,7 +759,15 @@ export async function campaignRoutes(app: FastifyInstance) {
 
   // #141: payout history for one campaign on its own, without the rest of the milestones.
   // Newest first. event_id breaks ties so paging stays stable when releases share a timestamp.
-  app.get('/campaigns/:id/releases', async (req, reply) => {
+  const releasesDocs = documentRoute({
+    tag: 'campaigns',
+    summary: 'Milestone payouts of one campaign with their proofs, newest first',
+    params: campaignIdParam,
+    querystring: pagination,
+    response: { 200: listOf(releaseItem), 404: notFoundCampaign },
+  });
+
+  app.get('/campaigns/:id/releases', releasesDocs, async (req, reply) => {
     const { id } = z.object({ id: z.coerce.bigint() }).parse(req.params);
     const q = pagination.parse(req.query);
 
@@ -487,7 +775,8 @@ export async function campaignRoutes(app: FastifyInstance) {
     if (!exists.rows[0]) return notFound(reply, 'campaign');
 
     const { rows } = await app.db.query(
-      `SELECT r.index, r.amount, r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
+      `SELECT r.index, r.amount, r.fee, r.amount - r.fee AS "netAmount",
+              r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
               r.created_at AS "releasedAt",
               CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
                 'id', p.id, 'note', p.note, 'files', p.files) END AS proof
@@ -512,7 +801,13 @@ export async function campaignRoutes(app: FastifyInstance) {
   // src/indexer/store.ts. Newest first; event_id breaks ties within the same ledger.
   app.get(
     '/campaigns/:id/verifier-history',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Verifier reassignments of one campaign, newest first',
+      params: campaignIdParam,
+      querystring: pagination,
+      response: { 200: listOf(verifierChangeItem), 404: notFoundCampaign },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const q = pagination.parse(req.query);
@@ -540,7 +835,22 @@ export async function campaignRoutes(app: FastifyInstance) {
   // one slash (e.g. a reassigned verifier who was later slashed too).
   app.get(
     '/campaigns/:id/slashed-bonds',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam, querystring: pagination }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'Verifier bonds slashed on one campaign, with the total recovered',
+      params: campaignIdParam,
+      querystring: pagination,
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            items: { type: 'array', items: slashedBondItem },
+            recoveredTotal: amount,
+          },
+        },
+        404: notFoundCampaign,
+      },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const q = pagination.parse(req.query);
@@ -576,7 +886,26 @@ export async function campaignRoutes(app: FastifyInstance) {
   const LEDGER_CLOSE_SECONDS = 5;
   app.get(
     '/campaigns/:id/storage-expiry',
-    documentRoute({ tag: 'campaigns', params: campaignIdParam }),
+    documentRoute({
+      tag: 'campaigns',
+      summary: 'When the on-chain storage of one campaign is next due to expire (estimate)',
+      params: campaignIdParam,
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            campaignId: { type: 'string' },
+            anchorLedger: { type: 'integer' },
+            campaignTtlLedgers: { type: 'integer' },
+            expirationLedger: { type: 'integer' },
+            currentLedger: { type: ['integer', 'null'] },
+            ledgersRemaining: { type: ['integer', 'null'] },
+            estimatedExpiresAt: nullableDateTime,
+          },
+        },
+        404: notFoundCampaign,
+      },
+    }),
     async (req, reply) => {
       const { id } = campaignIdParam.parse(req.params);
       const [{ rows }, state] = await Promise.all([

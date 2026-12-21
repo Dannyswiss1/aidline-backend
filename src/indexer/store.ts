@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { metadataIdFromUri, proofIdFromUri } from '../lib/uris.js';
 import type { ChainCampaign } from '../stellar/contract.js';
 import type { AidlineEvent } from '../stellar/events.js';
-import { enqueueReleaseWebhook } from '../webhooks/deliveries.js';
+import { enqueueCampaignWebhook, enqueueReleaseWebhook } from '../webhooks/deliveries.js';
 
 export async function upsertCampaign(
   client: PoolClient,
@@ -171,6 +171,15 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
          VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
         [...common, ev.campaignId.toString(), ev.donor, ev.amount.toString()],
       );
+      await enqueueCampaignWebhook(client, 'donation', ev.campaignId, ev.eventId, {
+        event: 'donation',
+        eventId: ev.eventId,
+        campaignId: ev.campaignId.toString(),
+        donor: ev.donor,
+        amount: ev.amount.toString(),
+        txHash: ev.txHash,
+        donatedAt: ev.closedAt,
+      });
       return;
 
     case 'refunded':
@@ -179,6 +188,15 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
          VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
         [...common, ev.campaignId.toString(), ev.donor, ev.amount.toString()],
       );
+      await enqueueCampaignWebhook(client, 'refund', ev.campaignId, ev.eventId, {
+        event: 'refund',
+        eventId: ev.eventId,
+        campaignId: ev.campaignId.toString(),
+        donor: ev.donor,
+        amount: ev.amount.toString(),
+        txHash: ev.txHash,
+        refundedAt: ev.closedAt,
+      });
       return;
 
     case 'milestone_released': {
@@ -188,13 +206,14 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
         : { rowCount: 0 };
       await client.query(
         `INSERT INTO milestone_releases
-           (event_id, ledger, tx_hash, created_at, campaign_id, index, amount, proof_uri, proof_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+           (event_id, ledger, tx_hash, created_at, campaign_id, index, amount, fee, proof_uri, proof_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING`,
         [
           ...common,
           ev.campaignId.toString(),
           ev.index,
           ev.amount.toString(),
+          ev.fee.toString(),
           ev.proofUri,
           rowCount ? proofId : null,
         ],
@@ -211,6 +230,13 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
          cancelled_at=$4, updated_at=now() WHERE id=$1`,
         [ev.campaignId.toString(), ev.ledger, ev.txHash, ev.closedAt],
       );
+      await enqueueCampaignWebhook(client, 'cancellation', ev.campaignId, ev.eventId, {
+        event: 'cancellation',
+        eventId: ev.eventId,
+        campaignId: ev.campaignId.toString(),
+        txHash: ev.txHash,
+        cancelledAt: ev.closedAt,
+      });
       return;
 
     case 'admin_added':
