@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { Db } from '../db/pool.js';
+import { recordJobFailure, recordJobSuccess } from '../metrics.js';
 
 /**
  * GDACS publishes an RSS feed of ongoing disasters. We deliberately parse it
@@ -194,6 +195,11 @@ export function startGdacsScheduler(
   const tick = async (): Promise<void> => {
     try {
       const inserted = await pollGdacs(db, feedUrl, fetchFn);
+      recordJobSuccess('gdacs');
+      if (inserted) log.info(`stored ${inserted} new GDACS alert(s)`);
+    } catch (err) {
+      recordJobFailure('gdacs');
+      log.error({ err }, 'GDACS poll failed; will retry on the next tick');
       if (failures > 0) log.info(`GDACS feed recovered after ${failures} failed poll(s)`);
       failures = 0;
       if (inserted) log.info(`stored ${inserted} new GDACS alert(s)`);

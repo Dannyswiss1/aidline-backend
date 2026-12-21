@@ -31,6 +31,30 @@ export const cacheRequests = new Counter({
 export const keeperBumps = new Counter({
   name: 'aidline_keeper_bumps_total',
   help: 'Keeper TTL extension attempts by outcome',
+/** Last successful run of a background job, as Unix seconds. Alert when `time() - value` grows (#261). */
+export const jobLastSuccess = new Gauge({
+  name: 'aidline_job_last_success_timestamp_seconds',
+  help: 'Unix time of the last successful run of a background job',
+  labelNames: ['job'],
+  registers: [],
+});
+
+/** Failed runs of a background job (#261). */
+export const jobFailures = new Counter({
+  name: 'aidline_job_failures_total',
+  help: 'Failed runs of a background job',
+  labelNames: ['job'],
+  registers: [],
+});
+
+export function recordJobSuccess(job: string): void {
+  jobLastSuccess.set({ job }, Date.now() / 1000);
+}
+
+export function recordJobFailure(job: string): void {
+  jobFailures.inc({ job });
+}
+
 /** Webhook delivery attempts by outcome: `delivered`, `retried` (will try again) or `failed` (gave up). */
 export const webhookDeliveries = new Counter({
   name: 'aidline_webhook_deliveries_total',
@@ -86,6 +110,8 @@ export function registerMetrics(app: FastifyInstance) {
   registry.registerMetric(streamRefused);
   registry.registerMetric(cacheRequests);
   registry.registerMetric(keeperBumps);
+  registry.registerMetric(jobLastSuccess);
+  registry.registerMetric(jobFailures);
   registry.registerMetric(webhookDeliveries);
 
   new Gauge({
