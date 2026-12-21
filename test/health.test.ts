@@ -43,7 +43,10 @@ describe('liveness and readiness', () => {
   it('GET /ready succeeds when the database is reachable and the indexer is recent', async () => {
     const res = await app.inject({ url: '/ready' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ready: true, checks: { database: 'ok', indexer: 'ok' } });
+    expect(res.json()).toEqual({
+      ready: true,
+      checks: { database: 'ok', indexer: 'ok', storage: 'ok', contract: 'ok' },
+    });
   });
 
   it('GET /ready fails when the database is down', async () => {
@@ -52,6 +55,23 @@ describe('liveness and readiness', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json()).toMatchObject({ ready: false, checks: { database: 'unavailable' } });
     await offline.close();
+  });
+
+  it('reports a paused contract in health, config and readiness', async () => {
+    await db.query(
+      'INSERT INTO contract_state (contract_id, paused) VALUES ($1, true)',
+      [config.AIDLINE_CONTRACT_ID],
+    );
+
+    const health = await app.inject({ url: '/health' });
+    expect(health.json().paused).toBe(true);
+
+    const configResponse = await app.inject({ url: '/config' });
+    expect(configResponse.json().paused).toBe(true);
+
+    const ready = await app.inject({ url: '/ready' });
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json().checks.contract).toBe('paused');
   });
 
   it('GET /ready fails when the indexer has not synced recently', async () => {

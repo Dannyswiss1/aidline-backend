@@ -27,6 +27,19 @@
     "last_attempt_at": "timestamp with time zone",
     "warned": "boolean"
   },
+  "contract_state": {
+    "contract_id": "text",
+    "paused": "boolean",
+    "wasm_hash": "text",
+    "schema_version": "integer",
+    "updated_at": "timestamp with time zone"
+  },
+  "contract_tokens": {
+    "contract_id": "text",
+    "token_id": "text",
+    "allowed": "boolean",
+    "updated_at": "timestamp with time zone"
+  },
   "campaigns": {
     "id": "bigint",
     "creator": "text",
@@ -36,6 +49,7 @@
     "metadata_uri": "text",
     "metadata_id": "uuid",
     "goal": "numeric",
+    "min_donation": "numeric",
     "deadline": "timestamp with time zone",
     "milestones": "ARRAY",
     "milestones_released": "integer",

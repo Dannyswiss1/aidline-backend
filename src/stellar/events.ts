@@ -10,7 +10,7 @@ interface EventBase {
 
 export type AidlineEvent = EventBase &
   (
-    | { type: 'campaign_created'; campaignId: bigint }
+    | { type: 'campaign_created'; campaignId: bigint; minDonation: bigint | null }
     | { type: 'donated'; campaignId: bigint; donor: string; amount: bigint }
     | {
         type: 'milestone_released';
@@ -43,6 +43,11 @@ export type AidlineEvent = EventBase &
     | { type: 'sponsor_pool_returned'; campaignId: bigint; sponsor: string; amount: bigint }
     | { type: 'admin_added'; admin: string }
     | { type: 'admin_removed'; admin: string }
+    | { type: 'token_allowlist_updated'; token: string; allowed: boolean }
+    | { type: 'contract_paused' }
+    | { type: 'contract_unpaused' }
+    | { type: 'contract_upgraded'; wasmHash: string }
+    | { type: 'contract_migrated'; fromVersion: number; toVersion: number }
     | {
         type: 'pledge_created';
         campaignId: bigint;
@@ -89,8 +94,20 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
 
   switch (topics[0]) {
     case 'created':
-    case 'campaign_created':
-      return { ...base, type: 'campaign_created', campaignId: BigInt(topics[1]) };
+    case 'campaign_created': {
+      const minDonationValue = Array.isArray(data)
+        ? data[6]
+        : (data as Record<string, unknown>).min_donation;
+      return {
+        ...base,
+        type: 'campaign_created',
+        campaignId: BigInt(topics[1]),
+        minDonation:
+          minDonationValue === undefined || minDonationValue === null
+            ? null
+            : BigInt(minDonationValue as bigint),
+      };
+    }
     case 'donated':
       return {
         ...base,
@@ -136,6 +153,47 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
     case 'admin_removed':
     case 'admin_remove':
       return { ...base, type: 'admin_removed', admin: String(topics[1] ?? data.admin) };
+    case 'tok_allow': {
+      const allowed = scValToNative(ev.value);
+      if (typeof allowed !== 'boolean') {
+        throw new TypeError('tok_allow event must contain a boolean');
+      }
+      return { ...base, type: 'token_allowlist_updated', token: String(topics[1]), allowed };
+    }
+    case 'paused':
+      return { ...base, type: 'contract_paused' };
+    case 'unpaused':
+      return { ...base, type: 'contract_unpaused' };
+    case 'upgraded': {
+      const wasmHash = scValToNative(ev.value);
+      if (!(wasmHash instanceof Uint8Array) || wasmHash.byteLength !== 32) {
+        throw new TypeError('upgraded event must contain a 32-byte wasm hash');
+      }
+      return {
+        ...base,
+        type: 'contract_upgraded',
+        wasmHash: Buffer.from(wasmHash).toString('hex'),
+      };
+    }
+    case 'migrated': {
+      const versions = Array.isArray(data)
+        ? data
+        : [(data as Record<string, unknown>).from, (data as Record<string, unknown>).to];
+      if (versions.length < 2) {
+        throw new TypeError('migrated event must contain from and to versions');
+      }
+      const fromVersion = Number(versions[0]);
+      const toVersion = Number(versions[1]);
+      if (
+        !Number.isSafeInteger(fromVersion) ||
+        fromVersion < 0 ||
+        !Number.isSafeInteger(toVersion) ||
+        toVersion < 0
+      ) {
+        throw new TypeError('migrated event versions must be non-negative integers');
+      }
+      return { ...base, type: 'contract_migrated', fromVersion, toVersion };
+    }
     case 'refunded':
       return {
         ...base,

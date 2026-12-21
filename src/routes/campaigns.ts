@@ -106,7 +106,8 @@ const STATUS_SQL = `CASE WHEN c.status = 'active' AND c.deadline < now() THEN 'e
 const CAMPAIGN_COLUMNS = `
   c.id, c.kind, ${STATUS_SQL} AS status, c.creator, c.beneficiary, c.verifier,
   c.goal, c.raised, c.released, c.milestones, c.milestones_released AS "milestonesReleased",
-  c.deadline, c.metadata_uri AS "metadataUri", c.created_at AS "createdAt",
+  c.min_donation AS "minDonation", c.deadline, c.metadata_uri AS "metadataUri",
+  c.created_at AS "createdAt",
   COALESCE(dc.donor_count, 0) AS "donorCount",
   COALESCE(rc.refund_count, 0) AS "refundCount",
   CASE WHEN m.id IS NULL THEN NULL ELSE json_build_object(

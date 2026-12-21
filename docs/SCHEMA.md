@@ -26,6 +26,7 @@ Read by `src/routes/campaigns.ts`, `src/routes/donors.ts`, `src/routes/verifiers
 - `metadata_uri` TEXT, NOT NULL. The URI stored on chain.
 - `metadata_id` UUID, nullable, references `campaign_metadata(id)`. Set only when `metadata_uri` points at a metadata record this server created. The first link is kept.
 - `goal` NUMERIC(39, 0), NOT NULL. The funding goal.
+- `min_donation` NUMERIC(39, 0), nullable. The minimum gift accepted by the contract, in stroops. Null when older indexed campaigns did not publish it.
 - `deadline` TIMESTAMPTZ, NOT NULL. Set from the contract's deadline.
 - `milestones` NUMERIC(39, 0) array, NOT NULL. The amount of each milestone, in order.
 - `milestones_released` INTEGER, NOT NULL, default 0. Copied from the contract.
@@ -276,6 +277,29 @@ No route reads this table yet.
 - `tx_hash` TEXT, NOT NULL.
 - `payload` JSONB, NOT NULL. The whole decoded event, with amounts as strings.
 - `created_at` TIMESTAMPTZ, NOT NULL.
+
+### `contract_state`
+
+Written by `src/indexer/store.ts` for pause, unpause, upgrade and schema migration events. Every event is also retained in `indexed_events`.
+
+Read by `src/routes/meta.ts` for `/health`, `/ready` and `/config`.
+
+- `contract_id` TEXT, primary key.
+- `paused` BOOLEAN, NOT NULL, default `false`. The latest indexed pause state.
+- `wasm_hash` TEXT, nullable. Hex-encoded hash from the latest `upgraded` event.
+- `schema_version` INTEGER, nullable. The destination version from the latest `migrated` event.
+- `updated_at` TIMESTAMPTZ, NOT NULL, default `now()`.
+
+### `contract_tokens`
+
+Written by `src/indexer/store.ts` for each `tok_allow` event. Removed tokens remain stored with `allowed = false`; the history is also in `indexed_events`.
+
+Read by `src/routes/meta.ts` for `GET /tokens`, which returns only currently allowed tokens for the configured contract.
+
+- `contract_id` TEXT, part of the primary key.
+- `token_id` TEXT, part of the primary key. The token contract address.
+- `allowed` BOOLEAN, NOT NULL. The latest allowlist state for this token.
+- `updated_at` TIMESTAMPTZ, NOT NULL, default `now()`.
 
 ### `admin_changes`
 

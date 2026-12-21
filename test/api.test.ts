@@ -199,8 +199,11 @@ describe('API', () => {
       })
     ).json();
     const donor = account();
-    const campaign = chainCampaign({ metadataUri: meta.uri, raised: 600n });
-    await index(campaign, [events.created(0n, campaign.creator), events.donated(0n, donor, 600n)]);
+    const campaign = chainCampaign({ metadataUri: meta.uri, raised: 600n, minDonation: 250n });
+    await index(campaign, [
+      events.created(0n, campaign.creator, 250n),
+      events.donated(0n, donor, 600n),
+    ]);
 
     const list = (await app.inject({ url: '/campaigns?kind=emergency' })).json();
     expect(list.total).toBe(1);
@@ -208,12 +211,14 @@ describe('API', () => {
       id: '0',
       status: 'active',
       raised: '600',
+      minDonation: '250',
       donorCount: 1,
       refundCount: 0,
       metadata: { title: metadata.title, organizer: metadata.organizer },
     });
 
     const detail = (await app.inject({ url: '/campaigns/0' })).json();
+    expect(detail.minDonation).toBe('250');
     expect(detail.metadata.description).toBe(metadata.description);
     expect(detail.milestones).toHaveLength(3);
     expect(detail.milestones[0]).toMatchObject({ amount: '300', released: false });

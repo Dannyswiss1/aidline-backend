@@ -23,6 +23,7 @@ export interface ChainCampaign {
   kind: 'emergency' | 'climate';
   metadataUri: string;
   goal: bigint;
+  minDonation: bigint | null;
   deadline: bigint;
   milestones: bigint[];
   milestonesReleased: number;
@@ -155,6 +156,10 @@ export function parseCampaign(raw: unknown): ChainCampaign {
     kind: variant(c.kind) as ChainCampaign['kind'],
     metadataUri: String(c.metadata_uri),
     goal: BigInt(c.goal as bigint),
+    minDonation:
+      c.min_donation === undefined || c.min_donation === null
+        ? null
+        : BigInt(c.min_donation as bigint),
     deadline: BigInt(c.deadline as bigint),
     milestones: (c.milestones as bigint[]).map((m) => BigInt(m)),
     milestonesReleased: Number(c.milestones_released),

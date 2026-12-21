@@ -11,6 +11,17 @@ describe('decodeEvent', () => {
     expect(ev).toMatchObject({ type: 'donated', campaignId: 7n, donor, amount: 2500n });
   });
 
+  it('decodes the minimum donation from the campaign-created event', () => {
+    const creator = account();
+    expect(decodeEvent(events.created(7n, creator, 2500n))).toMatchObject({
+      type: 'campaign_created',
+      campaignId: 7n,
+      minDonation: 2500n,
+    });
+  });
+
+  it('decodes a milestone release with its proof', () => {
+    const ev = decodeEvent(events.released(1n, 2, 400n, 'http://api.test/proofs/x'));
   it('decodes a milestone release fee and proof', () => {
     const ev = decodeEvent(events.released(1n, 2, 400n, 'http://api.test/proofs/x', 25n));
     expect(ev).toMatchObject({
@@ -38,6 +49,27 @@ describe('decodeEvent', () => {
       type: 'verifier_updated',
       verifier: v,
       active: false,
+    });
+  });
+
+  it('decodes token allowlist and contract lifecycle events', () => {
+    const token = account();
+    const hash = 'a'.repeat(64);
+    expect(decodeEvent(events.tokenAllowlistUpdated(token, true))).toMatchObject({
+      type: 'token_allowlist_updated',
+      token,
+      allowed: true,
+    });
+    expect(decodeEvent(events.paused())).toMatchObject({ type: 'contract_paused' });
+    expect(decodeEvent(events.unpaused())).toMatchObject({ type: 'contract_unpaused' });
+    expect(decodeEvent(events.upgraded(hash))).toMatchObject({
+      type: 'contract_upgraded',
+      wasmHash: hash,
+    });
+    expect(decodeEvent(events.migrated(2, 3))).toMatchObject({
+      type: 'contract_migrated',
+      fromVersion: 2,
+      toVersion: 3,
     });
   });
 

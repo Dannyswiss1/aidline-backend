@@ -33,10 +33,10 @@ Renders an interactive Swagger UI reference for the API. Navigate here in a brow
 Legacy combined status, kept for compatibility with existing monitors.
 
 ```json
-{ "ok": true, "indexedLedger": 4993748, "latestLedger": 4993760, "lagLedgers": 12 }
+{ "ok": true, "indexedLedger": 4993748, "latestLedger": 4993760, "lagLedgers": 12, "paused": false }
 ```
 
-`latestLedger` is the most recent ledger seen from the network on the last sync. `lagLedgers` is the difference between `latestLedger` and `indexedLedger`. Both are `null` before the first sync completes.
+`latestLedger` is the most recent ledger seen from the network on the last sync. `lagLedgers` is the difference between `latestLedger` and `indexedLedger`. Both are `null` before the first sync completes. `paused` reflects the latest indexed contract pause event.
 
 ### `GET /live`
 
@@ -47,10 +47,10 @@ Liveness probe: `200 { "ok": true }` while the process is running. It does not t
 Readiness probe for load balancers and orchestrators.
 
 ```json
-{ "ready": true, "checks": { "database": "ok", "indexer": "ok", "storage": "ok" } }
+{ "ready": true, "checks": { "database": "ok", "indexer": "ok", "storage": "ok", "contract": "ok" } }
 ```
 
-Returns `503` when the database cannot be reached (`checks.database` is `unavailable`) or when the indexer is enabled but has not written in the last 60 seconds (`checks.indexer` is `not_synced`, `stale` or `unavailable`). `checks.storage` is `unavailable` when the proof storage driver cannot be reached: an unreadable local upload directory, or an S3 endpoint that fails the signed read. Storage is checked whether or not the indexer is enabled. When the indexer is disabled (`INDEXER_ENABLED=false` or no `AIDLINE_CONTRACT_ID`), the indexer check is skipped.
+Returns `503` when the database cannot be reached (`checks.database` is `unavailable`), when the configured contract is paused (`checks.contract` is `paused`), or when the indexer is enabled but has not written in the last 60 seconds (`checks.indexer` is `not_synced`, `stale` or `unavailable`). The contract check is `unavailable` if its state cannot be read. `checks.storage` is `unavailable` when the proof storage driver cannot be reached: an unreadable local upload directory, or an S3 endpoint that fails the signed read. Storage is checked whether or not the indexer is enabled. When the indexer is disabled (`INDEXER_ENABLED=false` or no `AIDLINE_CONTRACT_ID`), the indexer check is skipped.
 
 ### `GET /metrics`
 
@@ -74,7 +74,11 @@ The contract admins the indexer has seen, as `admins` (current addresses), and `
 
 ### `GET /config`
 
-Network details the frontend needs: `network`, `networkPassphrase`, `rpcUrl`, `contractId`, `tokenId`.
+Network details and indexed contract status: `network`, `networkPassphrase`, `rpcUrl`, `contractId`, `tokenId`, `paused`, `wasmHash` and `schemaVersion`. `wasmHash` and `schemaVersion` are `null` until their corresponding events have been indexed.
+
+### `GET /tokens`
+
+Returns `{ items }`, containing the currently allowed token contract addresses for the configured Aidline contract. Allow and remove events update this list; event history is retained by the indexer.
 
 ### `GET /stats`
 
@@ -144,6 +148,7 @@ Returns `{ items, total }`. Each item:
   "beneficiary": "G...",
   "verifier": "G...",
   "goal": "2500000000",
+  "minDonation": "1000000",
   "raised": "1200000000",
   "released": "1000000000",
   "milestones": ["1000000000", "1500000000"],

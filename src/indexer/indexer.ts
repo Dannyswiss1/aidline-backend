@@ -426,6 +426,13 @@ export class Indexer {
             closedAt: new Date(payload.closedAt),
           } as AidlineEvent;
           if ('amount' in ev) ev.amount = BigInt(ev.amount);
+          if (ev.type === 'campaign_created') {
+            ev.minDonation =
+              ev.minDonation === undefined || ev.minDonation === null
+                ? null
+                : BigInt(ev.minDonation);
+          }
+          if ('campaignId' in ev && ev.type === 'milestone_released') ev.amount = BigInt(ev.amount);
           if (ev.type === 'milestone_released') ev.fee = BigInt(ev.fee ?? 0n);
           await recordEvent(client, ev);
           replayed.push(ev);
