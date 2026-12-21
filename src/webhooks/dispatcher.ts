@@ -5,6 +5,7 @@ import type { Db } from '../db/pool.js';
 import { webhookDeliveries } from '../metrics.js';
 import { isPrivateAddress } from '../lib/private-network.js';
 import { pruneOldWebhookDeliveries } from './deliveries.js';
+import { SIGNATURE_HEADER, signWebhook, TIMESTAMP_HEADER } from './signature.js';
 
 /**
  * Delivery worker for campaign webhooks. It runs on its own timer and only
@@ -31,11 +32,13 @@ export interface SendResult {
   error?: string;
 }
 
-export type SendFn = (url: string, payload: unknown) => Promise<SendResult>;
+/** Sends one delivery. `secret` is the subscription's signing key (#235). */
+export type SendFn = (url: string, payload: unknown, secret: string) => Promise<SendResult>;
 
 interface DueDelivery {
   id: string;
   url: string;
+  secret: string;
   attempts: number;
   payload: unknown;
 }
@@ -66,11 +69,19 @@ export interface HttpSendOptions {
   /** Development and tests only: lets deliveries reach private and loopback addresses. */
   allowPrivate: boolean;
   resolve?: HostResolver;
+  /** Injectable clock for deterministic signature tests. */
+  now?: () => number;
 }
 
-/** Builds the sender: one JSON POST per delivery with a bounded timeout. */
-export function createHttpSend({ allowPrivate, resolve }: HttpSendOptions): SendFn {
-  return async (url, payload) => {
+/**
+ * Builds the sender: one signed JSON POST per delivery with a bounded timeout.
+ *
+ * Redirects are never followed (#233). The destination check above only covers the subscribed
+ * URL, so following a 3xx would let a receiver point the dispatcher at an internal address.
+ * A redirect is recorded as a failed attempt with its target in the error.
+ */
+export function createHttpSend({ allowPrivate, resolve, now = Date.now }: HttpSendOptions): SendFn {
+  return async (url, payload, secret) => {
     const event =
       payload !== null &&
       typeof payload === 'object' &&
@@ -82,16 +93,30 @@ export function createHttpSend({ allowPrivate, resolve }: HttpSendOptions): Send
 
     try {
       if (!allowPrivate) await assertPublicDestination(url, resolve);
+      const body = JSON.stringify(payload);
+      const timestamp = Math.floor(now() / 1000);
       const res = await fetch(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           'user-agent': 'aidline-webhook/1.0',
           'x-aidline-event': event,
+          [TIMESTAMP_HEADER]: String(timestamp),
+          [SIGNATURE_HEADER]: signWebhook(secret, timestamp, body),
         },
-        body: JSON.stringify(payload),
+        body,
+        redirect: 'manual',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
+        const location = res.headers.get('location');
+        return {
+          ok: false,
+          status: res.status,
+          error: `HTTP ${res.status} redirect${location ? ` to ${location}` : ''} refused: webhooks do not follow redirects`,
+        };
+      }
       if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
       return { ok: true, status: res.status };
     } catch (err) {
@@ -122,7 +147,7 @@ async function claimDue(db: Db): Promise<DueDelivery[]> {
   try {
     await client.query('BEGIN');
     const { rows } = await client.query<DueDelivery>(
-      `SELECT d.id, s.url, d.attempts, d.payload
+      `SELECT d.id, s.url, s.secret, d.attempts, d.payload
        FROM webhook_deliveries d
        JOIN webhook_subscriptions s ON s.id = d.subscription_id
        WHERE d.status = 'pending' AND d.next_attempt_at <= now()
@@ -165,7 +190,7 @@ export async function processDueDeliveries(
     const attempt = delivery.attempts + 1;
     let outcome: SendResult;
     try {
-      outcome = await send(delivery.url, delivery.payload);
+      outcome = await send(delivery.url, delivery.payload, delivery.secret);
     } catch (err) {
       outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

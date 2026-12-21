@@ -209,7 +209,7 @@ export async function verifierRoutes(app: FastifyInstance) {
         .code(403)
         .send({ error: 'forbidden', message: 'Admin wallet is not configured' });
     }
-    const identity = verifySignedRequest(req, reply, 'admin:verifier-applications', {
+    const identity = await verifySignedRequest(req, reply, 'admin:verifier-applications', {
       expectedAddress: app.config.ADMIN_WALLET_ADDRESS,
     });
     if (!identity) return reply;

@@ -39,7 +39,7 @@ export async function setupApp(env: Record<string, string> = {}, services: AppSe
 export async function resetDb(db: Db) {
   await db.query(`TRUNCATE pending_campaign_events, campaign_refresh_queue, contract_tokens, contract_state, donations, refunds, milestone_releases, proofs, campaigns,
     campaign_metadata, verifiers, indexer_state, indexed_events, admin_changes, daily_stats_snapshots,
-    webhook_deliveries, webhook_subscriptions, gdacs_alerts CASCADE`);
+    webhook_deliveries, webhook_subscriptions, gdacs_alerts, used_nonces CASCADE`);
 }
 
 export const account = () => Keypair.random().publicKey();

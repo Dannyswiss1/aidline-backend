@@ -371,7 +371,7 @@ timestamp: <timestamp>
 nonce: <nonce>
 ```
 
-For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. For webhook listing use `purpose: webhooks:list` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
+For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. For webhook listing use `purpose: webhooks:list` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce, stored in Postgres so it holds across restarts and instances) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
 
 ### `GET /metadata/:id`
 
@@ -558,7 +558,7 @@ Campaign organisers can subscribe a URL to donation, milestone release, cancella
 
 ### `POST /campaigns/:id/webhooks`
 
-Body `{ "url": "https://example.org/hook", "eventTypes": ["donation", "milestone_released", "cancellation", "refund"] }`. `eventTypes` is optional and defaults to `["milestone_released"]` for compatibility. Returns `201 { id, campaignId, url, createdAt, eventTypes }`. `409 already_subscribed` when the same URL is already registered. Private hosts and embedded credentials are rejected unless `WEBHOOK_ALLOW_PRIVATE_URLS=true`.
+Body `{ "url": "https://example.org/hook", "eventTypes": ["donation", "milestone_released", "cancellation", "refund"] }`. `eventTypes` is optional and defaults to `["milestone_released"]` for compatibility. Returns `201 { id, campaignId, url, createdAt, eventTypes, secret }`. `secret` is the key for the `x-aidline-signature` HMAC on every delivery, and is shown only in this response; see [WEBHOOKS.md](WEBHOOKS.md#verifying-signatures). `409 already_subscribed` when the same URL is already registered. Private hosts, in any spelling (numeric hosts such as `2130706433`, IPv4 mapped IPv6 such as `[::ffff:127.0.0.1]`), and embedded credentials are rejected unless `WEBHOOK_ALLOW_PRIVATE_URLS=true`. Deliveries never follow redirects; a `3xx` counts as a failed attempt.
 
 ### `GET /campaigns/:id/webhooks`
 

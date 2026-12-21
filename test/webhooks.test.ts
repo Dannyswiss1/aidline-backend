@@ -15,6 +15,7 @@ import {
   type SendResult,
 } from '../src/webhooks/dispatcher.js';
 import { pruneOldWebhookDeliveries } from '../src/webhooks/deliveries.js';
+import { generateWebhookSecret, verifyWebhookSignature } from '../src/webhooks/signature.js';
 import { chainCampaign, CONTRACT_ID, events, resetDb, setupApp, signRequest } from './helpers.js';
 
 const { app, db } = (await setupApp()) as {
@@ -345,8 +346,8 @@ describe('webhook subscriptions', () => {
       'https://example.org/pending-history',
     ]) {
       const { rows } = await db.query<{ id: string }>(
-        `INSERT INTO webhook_subscriptions (id, campaign_id, url)
-         VALUES (gen_random_uuid(), 7, $1)
+        `INSERT INTO webhook_subscriptions (id, campaign_id, url, secret)
+         VALUES (gen_random_uuid(), 7, $1, 'whsec_test')
          RETURNING id`,
         [url],
       );
@@ -525,7 +526,7 @@ describe('webhook subscriptions', () => {
       const send = createHttpSend({ allowPrivate: true });
       const eventTypes = ['donation', 'milestone_released', 'cancellation', 'refund'];
       for (const event of eventTypes) {
-        expect(await send(`http://127.0.0.1:${port}/hook`, { event })).toMatchObject({
+        expect(await send(`http://127.0.0.1:${port}/hook`, { event }, 'whsec_test')).toMatchObject({
           ok: true,
         });
       }
@@ -614,5 +615,145 @@ describe('webhook subscriptions', () => {
     expect(secondItems).toHaveLength(1);
     expect(firstItems[0]).toMatchObject({ status: 'pending', payload: { campaignId: '7' } });
     expect(firstItems[0]?.id).not.toBe(secondItems[0]?.id);
+  });
+  it('rejects subscriptions to other spellings of private addresses (#234)', async () => {
+    for (const url of [
+      'http://2130706433/hook',
+      'http://0x7f.1/hook',
+      'http://0/hook',
+      'http://[::ffff:127.0.0.1]/hook',
+      'http://[::ffff:a9fe:a9fe]/hook',
+      'http://[64:ff9b::a00:1]/hook',
+    ]) {
+      const res = await app.inject({
+        method: 'POST',
+        remoteAddress: nextIp(),
+        url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
+        payload: { url },
+      });
+      expect(res.statusCode, url).toBe(400);
+    }
+    expect((await db.query('SELECT 1 FROM webhook_subscriptions')).rowCount).toBe(0);
+  });
+
+  it('shows the signing secret once, and signs deliveries with it (#235)', async () => {
+    const received: { body: string; timestamp: string; signature: string }[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on('end', () => {
+        received.push({
+          body: Buffer.concat(chunks).toString(),
+          timestamp: String(req.headers['x-aidline-timestamp']),
+          signature: String(req.headers['x-aidline-signature']),
+        });
+        res.writeHead(200).end('ok');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const localApp = await buildApp(
+      loadConfig({
+        WEBHOOK_ALLOW_PRIVATE_URLS: 'true',
+        DATABASE_URL: app.config.DATABASE_URL,
+        PUBLIC_BASE_URL: app.config.PUBLIC_BASE_URL,
+        UPLOAD_DIR: app.config.UPLOAD_DIR,
+      }),
+      db,
+      { logger: false },
+    );
+    try {
+      const created = await localApp.inject({
+        method: 'POST',
+        remoteAddress: nextIp(),
+        url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:subscribe', { campaignId: '7' }),
+        payload: { url: `http://127.0.0.1:${port}/hook` },
+      });
+      expect(created.statusCode).toBe(201);
+      const { id, secret } = created.json() as { id: string; secret: string };
+      expect(secret).toMatch(/^whsec_[0-9a-f]{64}$/);
+
+      // It is never shown again.
+      const list = await localApp.inject({
+        url: '/campaigns/7/webhooks',
+        headers: signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' }),
+      });
+      expect(list.body).not.toContain(secret);
+      expect(list.json().items[0]).not.toHaveProperty('secret');
+
+      await indexRelease(chainCampaign({ id: 7n }));
+      const send = createHttpSend({ allowPrivate: true });
+      expect((await processDueDeliveries(db, send, log, 3)).delivered).toBe(1);
+
+      const history = await localApp.inject({
+        url: `/webhooks/${id}/deliveries`,
+        headers: signRequest(creatorKeypair, 'webhooks:list', { campaignId: '7' }),
+      });
+      expect(history.body).not.toContain(secret);
+
+      const [delivery] = received;
+      expect(delivery).toBeDefined();
+      expect(verifyWebhookSignature({ secret, ...delivery! })).toBe(true);
+      expect(verifyWebhookSignature({ secret: generateWebhookSecret(), ...delivery! })).toBe(false);
+    } finally {
+      await localApp.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('does not follow redirects and records them as failed attempts (#233)', async () => {
+    let internalHits = 0;
+    const internal = createServer((req, res) => {
+      internalHits++;
+      req.resume();
+      res.writeHead(200).end('ok');
+    });
+    await new Promise<void>((resolve) => internal.listen(0, '127.0.0.1', resolve));
+    const internalPort = (internal.address() as AddressInfo).port;
+    const target = `http://127.0.0.1:${internalPort}/admin`;
+    const redirecting = createServer((req, res) => {
+      req.resume();
+      res.writeHead(307, { location: target }).end();
+    });
+    await new Promise<void>((resolve) => redirecting.listen(0, '127.0.0.1', resolve));
+    const redirectPort = (redirecting.address() as AddressInfo).port;
+    const url = `http://127.0.0.1:${redirectPort}/hook`;
+
+    try {
+      // Private addresses are allowed here only so the test can use local servers. The
+      // redirect must be refused on its own, whatever the destination check says.
+      const send = createHttpSend({ allowPrivate: true });
+      for (const status of [301, 302, 303, 307, 308]) {
+        redirecting.removeAllListeners('request');
+        redirecting.on('request', (req, res) => {
+          req.resume();
+          res.writeHead(status, { location: target }).end();
+        });
+        const result = await send(url, { event: 'milestone_released' }, 'whsec_test');
+        expect(result).toEqual({
+          ok: false,
+          status,
+          error: `HTTP ${status} redirect to ${target} refused: webhooks do not follow redirects`,
+        });
+      }
+      expect(internalHits).toBe(0);
+
+      await db.query(
+        `INSERT INTO webhook_subscriptions (id, campaign_id, url, secret)
+         VALUES (gen_random_uuid(), 7, $1, 'whsec_test')`,
+        [url],
+      );
+      await indexRelease(chainCampaign({ id: 7n }));
+      expect(await processDueDeliveries(db, send, log, 3)).toMatchObject({ retried: 1 });
+      const { rows } = await db.query('SELECT status, last_error FROM webhook_deliveries');
+      expect(rows[0]).toMatchObject({ status: 'pending' });
+      expect(rows[0].last_error).toContain('redirect');
+      expect(internalHits).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => internal.close(() => resolve()));
+      await new Promise<void>((resolve) => redirecting.close(() => resolve()));
+    }
   });
 });

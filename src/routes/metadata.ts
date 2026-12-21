@@ -69,7 +69,10 @@ export async function metadataRoutes(app: FastifyInstance) {
     async (req, reply) => {
       // #7: with REQUIRE_SIGNED_WRITES on, the creator must prove control of a Stellar address so
       // the endpoint cannot be used anonymously.
-      if (app.config.REQUIRE_SIGNED_WRITES && !verifySignedRequest(req, reply, 'metadata:create')) {
+      if (
+        app.config.REQUIRE_SIGNED_WRITES &&
+        !(await verifySignedRequest(req, reply, 'metadata:create'))
+      ) {
         return reply;
       }
       const m = body.parse(req.body);

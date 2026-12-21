@@ -6,6 +6,7 @@ import { notFound, writeRateLimits } from '../lib/http.js';
 import { dateTime, errorResponse, jsonSchema, nullableString } from '../lib/openapi.js';
 import { isPrivateHostname } from '../lib/private-network.js';
 import { WEBHOOK_EVENT_TYPES } from '../webhooks/deliveries.js';
+import { generateWebhookSecret } from '../webhooks/signature.js';
 
 const campaignParam = z.object({ campaignId: z.coerce.bigint().nonnegative() });
 const webhookIdParam = z.object({ id: z.uuid() });
@@ -61,6 +62,11 @@ export async function webhookRoutes(app: FastifyInstance) {
               url: { type: 'string' },
               createdAt: dateTime,
               eventTypes: { type: 'array', items: { type: 'string', enum: WEBHOOK_EVENT_TYPES } },
+              secret: {
+                type: 'string',
+                description:
+                  'HMAC key for verifying x-aidline-signature on deliveries. Shown only in this response.',
+              },
             },
           },
           400: errorResponse('The URL is missing, malformed or not allowed'),
@@ -78,7 +84,7 @@ export async function webhookRoutes(app: FastifyInstance) {
 
       // #251: a subscription makes the platform POST to a third-party URL, so only
       // the campaign creator may add one. Verify the signature before any DB work.
-      const identity = verifySignedRequest(req, reply, 'webhooks:subscribe', {
+      const identity = await verifySignedRequest(req, reply, 'webhooks:subscribe', {
         requireCampaign: true,
       });
       if (!identity) return reply;
@@ -124,13 +130,14 @@ export async function webhookRoutes(app: FastifyInstance) {
         });
       }
 
+      // #235: the signing secret is returned here and never again.
       const { rows } = await app.db.query(
-        `INSERT INTO webhook_subscriptions (id, campaign_id, url, event_types)
-         VALUES (gen_random_uuid(), $1, $2, $3)
+        `INSERT INTO webhook_subscriptions (id, campaign_id, url, event_types, secret)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4)
          ON CONFLICT (campaign_id, url) DO NOTHING
          RETURNING id, campaign_id AS "campaignId", url, created_at AS "createdAt",
-                   event_types AS "eventTypes"`,
-        [id, url, selectedEventTypes],
+                   event_types AS "eventTypes", secret`,
+        [id, url, selectedEventTypes, generateWebhookSecret()],
       );
       if (!rows[0]) {
         return reply.code(409).send({
@@ -184,7 +191,7 @@ export async function webhookRoutes(app: FastifyInstance) {
 
       // Verify the signature before hitting the DB for the creator address, so an
       // unsigned request is rejected cheaply before any query runs.
-      const identity = verifySignedRequest(req, reply, 'webhooks:list', {
+      const identity = await verifySignedRequest(req, reply, 'webhooks:list', {
         requireCampaign: true,
       });
       if (!identity) return reply;
@@ -243,7 +250,7 @@ export async function webhookRoutes(app: FastifyInstance) {
       const { id } = z.object({ id: z.uuid() }).parse(req.params);
 
       // Verify the signature first so unsigned or anonymous callers learn nothing (#250).
-      const identity = verifySignedRequest(req, reply, 'webhooks:delete', {
+      const identity = await verifySignedRequest(req, reply, 'webhooks:delete', {
         requireCampaign: true,
       });
       if (!identity) return reply;
@@ -322,7 +329,7 @@ export async function webhookRoutes(app: FastifyInstance) {
       const { id } = z.object({ id: z.uuid() }).parse(req.params);
 
       // Verify the signature first so unsigned requests are rejected before any DB work.
-      const identity = verifySignedRequest(req, reply, 'webhooks:list', {
+      const identity = await verifySignedRequest(req, reply, 'webhooks:list', {
         requireCampaign: true,
       });
       if (!identity) return reply;

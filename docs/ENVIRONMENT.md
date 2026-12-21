@@ -140,4 +140,4 @@ What a client sends, as headers:
 | `x-stellar-signature` | Base64 ed25519 signature, 64 bytes, over the message built by `buildSignedMessage` in `src/lib/auth.ts` |
 | `x-stellar-campaign`  | The campaign id. Required on routes that act on a campaign, and included in the signed message          |
 
-The signed message includes a purpose string, so a signature for one action cannot be replayed as another. Nonces are kept in memory per process for the same 5-minute window.
+The signed message includes a purpose string, so a signature for one action cannot be replayed as another. Used nonces are stored in Postgres (`used_nonces`) for the same 5-minute window, so a signature cannot be replayed after a restart or against another instance.

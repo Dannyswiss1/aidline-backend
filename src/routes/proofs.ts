@@ -133,7 +133,9 @@ export async function proofRoutes(app: FastifyInstance) {
     if (app.config.REQUIRE_SIGNED_WRITES) {
       // The campaign id is bound into the signed message, so a signature for one campaign cannot
       // be reused for another.
-      const identity = verifySignedRequest(req, reply, 'proof:upload', { requireCampaign: true });
+      const identity = await verifySignedRequest(req, reply, 'proof:upload', {
+        requireCampaign: true,
+      });
       if (!identity) return reply;
       signer = identity.address;
       signedCampaign = identity.campaignId ?? null;

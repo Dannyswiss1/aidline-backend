@@ -344,6 +344,13 @@ Written and read by `src/db/migrate.ts`. One row per migration file that has run
 - `name` TEXT, primary key. The file name, such as `010_campaign_filter_indexes.sql`.
 - `applied_at` TIMESTAMPTZ, NOT NULL, default `now()`.
 
+### `used_nonces`
+
+Written and read by `src/lib/auth.ts` (migration 015). A row is inserted when a wallet signed request is accepted, and a timer started by `src/server.ts` deletes expired rows (#236).
+
+- `key` TEXT, primary key. `<purpose>:<address>:<nonce>`.
+- `expires_at` TIMESTAMPTZ, NOT NULL, indexed. The signature's timestamp plus 5 minutes, after which the signature is refused as expired anyway. An expired row is never treated as used.
+
 ## Statistics and alerts
 
 ### `daily_stats_snapshots`
@@ -387,13 +394,14 @@ Read by `src/routes/alerts.ts` (`GET /alerts`), newest first.
 
 Written by `src/routes/webhooks.ts`. `POST` inserts a row, and `DELETE` removes it, which also removes its deliveries.
 
-Read by `src/routes/webhooks.ts` (the list for a campaign), `src/webhooks/deliveries.ts` (to queue a delivery for each subscriber) and `src/webhooks/dispatcher.ts` (to find the URL to call).
+Read by `src/routes/webhooks.ts` (the list for a campaign), `src/webhooks/deliveries.ts` (to queue a delivery for each subscriber) and `src/webhooks/dispatcher.ts` (to find the URL to call and the secret to sign with).
 
 - `id` UUID, primary key.
 - `campaign_id` BIGINT, NOT NULL, references `campaigns(id)`, deleted with the campaign.
 - `url` TEXT, NOT NULL. The URL to call.
 - `created_at` TIMESTAMPTZ, NOT NULL, default `now()`.
 - `event_types` TEXT[], NOT NULL, default `['milestone_released']`. The event types sent to this subscription.
+- `secret` TEXT, NOT NULL. The HMAC key that signs this subscription's deliveries (migration 015). Returned once, by `POST`, and never read back by any route. Rows older than migration 015 were given a random secret.
 
 A campaign and a URL pair is unique.
 
