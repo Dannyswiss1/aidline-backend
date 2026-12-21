@@ -71,6 +71,55 @@ describe('decodeEvent', () => {
     });
   });
 
+  it('decodes milestone challenge, approval, rejection, claim and paid events', () => {
+    const verifier = account();
+    const recipient = account();
+    expect(decodeEvent(events.proposed(9n, 1, 1700000000n))).toMatchObject({
+      type: 'milestone_proposed',
+      campaignId: 9n,
+      index: 1,
+      readyAt: 1700000000n,
+    });
+    expect(decodeEvent(events.blocked(9n, 1, verifier))).toMatchObject({
+      type: 'milestone_blocked',
+      campaignId: 9n,
+      index: 1,
+      blockedBy: verifier,
+    });
+    expect(decodeEvent(events.finalized(9n, 1))).toMatchObject({
+      type: 'milestone_finalized',
+      campaignId: 9n,
+      index: 1,
+    });
+    expect(decodeEvent(events.approved(9n, 1, verifier, 2, 3))).toMatchObject({
+      type: 'milestone_approved',
+      campaignId: 9n,
+      index: 1,
+      verifier,
+      approvalsCount: 2,
+      threshold: 3,
+    });
+    expect(decodeEvent(events.rejected(9n, 1, verifier, 7, 'ipfs://reason'))).toMatchObject({
+      type: 'milestone_rejected',
+      campaignId: 9n,
+      index: 1,
+      verifier,
+      reason: 7,
+      detailsUri: 'ipfs://reason',
+    });
+    expect(decodeEvent(events.claimed(9n, 500n))).toMatchObject({
+      type: 'claimed',
+      campaignId: 9n,
+      amount: 500n,
+    });
+    expect(decodeEvent(events.paid(9n, recipient, 250n))).toMatchObject({
+      type: 'paid',
+      campaignId: 9n,
+      recipient,
+      amount: 250n,
+    });
+  });
+
   it('ignores unknown events', () => {
     const raw = events.donated(1n, account(), 1n);
     raw.topic[0] = xdr.ScVal.scvSymbol('something_new');

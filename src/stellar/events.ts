@@ -75,6 +75,27 @@ export type AidlineEvent = EventBase &
         milestoneIndex: number;
         amount: bigint;
       }
+    | { type: 'milestone_proposed'; campaignId: bigint; index: number; readyAt: bigint }
+    | { type: 'milestone_blocked'; campaignId: bigint; index: number; blockedBy: string }
+    | { type: 'milestone_finalized'; campaignId: bigint; index: number }
+    | {
+        type: 'milestone_approved';
+        campaignId: bigint;
+        index: number;
+        verifier: string;
+        approvalsCount: number;
+        threshold: number;
+      }
+    | {
+        type: 'milestone_rejected';
+        campaignId: bigint;
+        index: number;
+        verifier: string;
+        reason: number;
+        detailsUri: string;
+      }
+    | { type: 'claimed'; campaignId: bigint; amount: bigint }
+    | { type: 'paid'; campaignId: bigint; recipient: string; amount: bigint }
   );
 
 /**
@@ -323,7 +344,75 @@ export function decodeEvent(ev: rpc.Api.EventResponse): AidlineEvent | null {
         sponsor: String(topics[2]),
         amount: BigInt(scValToNative(ev.value) as bigint),
       };
+    case 'proposed':
+      return {
+        ...base,
+        type: 'milestone_proposed',
+        campaignId: BigInt(topics[1]),
+        index: Number(topics[2]),
+        readyAt: BigInt(scValToNative(ev.value) as bigint),
+      };
+    case 'blocked':
+      return {
+        ...base,
+        type: 'milestone_blocked',
+        campaignId: BigInt(topics[1]),
+        index: Number(topics[2]),
+        blockedBy: String(scValToNative(ev.value)),
+      };
+    case 'finalized':
+      return {
+        ...base,
+        type: 'milestone_finalized',
+        campaignId: BigInt(topics[1]),
+        index: Number(topics[2]),
+      };
+    case 'approved': {
+      const values = asEventArray(data, ev.value);
+      return {
+        ...base,
+        type: 'milestone_approved',
+        campaignId: BigInt(topics[1]),
+        index: Number(topics[2]),
+        verifier: String(values[0]),
+        approvalsCount: Number(values[1]),
+        threshold: Number(values[2]),
+      };
+    }
+    case 'ml_rej': {
+      const values = asEventArray(data, ev.value);
+      return {
+        ...base,
+        type: 'milestone_rejected',
+        campaignId: BigInt(topics[1]),
+        index: Number(topics[2]),
+        verifier: String(values[0]),
+        reason: Number(values[1]),
+        detailsUri: String(values[2]),
+      };
+    }
+    case 'claimed':
+      return {
+        ...base,
+        type: 'claimed',
+        campaignId: BigInt(topics[1]),
+        amount: BigInt(scValToNative(ev.value) as bigint),
+      };
+    case 'paid':
+      return {
+        ...base,
+        type: 'paid',
+        campaignId: BigInt(topics[1]),
+        recipient: String(topics[2]),
+        amount: BigInt(scValToNative(ev.value) as bigint),
+      };
     default:
       return null;
   }
+}
+
+function asEventArray(data: unknown, value: rpc.Api.EventResponse['value']): unknown[] {
+  if (Array.isArray(data)) return data;
+  const native = scValToNative(value);
+  return Array.isArray(native) ? native : [];
 }

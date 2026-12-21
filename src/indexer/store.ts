@@ -432,5 +432,88 @@ export async function recordEvent(client: PoolClient, ev: AidlineEvent): Promise
         ],
       );
       return;
+    case 'milestone_proposed':
+      await client.query(
+        `INSERT INTO milestone_challenge_state (campaign_id, milestone_index, state, ready_at, blocked_by, updated_at)
+         VALUES ($1,$2,'proposed',to_timestamp($3),NULL,$4)
+         ON CONFLICT (campaign_id, milestone_index) DO UPDATE
+         SET state='proposed', ready_at=to_timestamp($3), blocked_by=NULL, updated_at=$4`,
+        [ev.campaignId.toString(), ev.index, ev.readyAt.toString(), ev.closedAt],
+      );
+      return;
+    case 'milestone_blocked':
+      await client.query(
+        `INSERT INTO milestone_challenge_state (campaign_id, milestone_index, state, ready_at, blocked_by, updated_at)
+         VALUES ($1,$2,'blocked',NULL,$3,$4)
+         ON CONFLICT (campaign_id, milestone_index) DO UPDATE
+         SET state='blocked', blocked_by=$3, updated_at=$4`,
+        [ev.campaignId.toString(), ev.index, ev.blockedBy, ev.closedAt],
+      );
+      return;
+    case 'milestone_finalized':
+      await client.query(
+        `INSERT INTO milestone_challenge_state (campaign_id, milestone_index, state, ready_at, blocked_by, updated_at)
+         VALUES ($1,$2,'finalized',NULL,NULL,$3)
+         ON CONFLICT (campaign_id, milestone_index) DO UPDATE
+         SET state='finalized', updated_at=$3`,
+        [ev.campaignId.toString(), ev.index, ev.closedAt],
+      );
+      return;
+    case 'milestone_approved':
+      await client.query(
+        `INSERT INTO milestone_approvals (event_id,campaign_id,milestone_index,verifier,approvals_count,threshold,ledger,tx_hash,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+        [
+          ev.eventId,
+          ev.campaignId.toString(),
+          ev.index,
+          ev.verifier,
+          ev.approvalsCount,
+          ev.threshold,
+          ev.ledger,
+          ev.txHash,
+          ev.closedAt,
+        ],
+      );
+      return;
+    case 'milestone_rejected':
+      await client.query(
+        `INSERT INTO milestone_rejections (event_id,campaign_id,milestone_index,verifier,reason,details_uri,ledger,tx_hash,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+        [
+          ev.eventId,
+          ev.campaignId.toString(),
+          ev.index,
+          ev.verifier,
+          ev.reason,
+          ev.detailsUri,
+          ev.ledger,
+          ev.txHash,
+          ev.closedAt,
+        ],
+      );
+      return;
+    case 'claimed':
+      await client.query(
+        `INSERT INTO milestone_claims (event_id,campaign_id,amount,ledger,tx_hash,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+        [ev.eventId, ev.campaignId.toString(), ev.amount.toString(), ev.ledger, ev.txHash, ev.closedAt],
+      );
+      return;
+    case 'paid':
+      await client.query(
+        `INSERT INTO milestone_payments (event_id,campaign_id,recipient,amount,ledger,tx_hash,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [
+          ev.eventId,
+          ev.campaignId.toString(),
+          ev.recipient,
+          ev.amount.toString(),
+          ev.ledger,
+          ev.txHash,
+          ev.closedAt,
+        ],
+      );
+      return;
   }
 }

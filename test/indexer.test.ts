@@ -210,6 +210,58 @@ describe('Indexer', () => {
     ).toBe(nextVerifier);
   });
 
+  it('stores milestone challenge state transitions (#204)', async () => {
+    const chain = new FakeChain();
+    const campaign = chainCampaign({ id: 7n });
+    chain.campaigns.set(7n, campaign);
+    chain.pages.push([
+      events.created(7n, campaign.creator),
+      events.proposed(7n, 0, 1700000000n),
+      events.blocked(7n, 0, account()),
+      events.finalized(7n, 0),
+    ]);
+    await indexerFor(chain).syncOnce();
+    const row = (await db.query('SELECT state, ready_at, blocked_by FROM milestone_challenge_state WHERE campaign_id=$1 AND milestone_index=$2', ['7', 0])).rows[0];
+    expect(row.state).toBe('finalized');
+    expect(row.blocked_by).toBeNull();
+  });
+
+  it('stores approvals and rejections per milestone (#205)', async () => {
+    const chain = new FakeChain();
+    const campaign = chainCampaign({ id: 8n });
+    const v1 = account(); const v2 = account();
+    chain.campaigns.set(8n, campaign);
+    chain.pages.push([
+      events.created(8n, campaign.creator),
+      events.approved(8n, 0, v1, 1, 2),
+      events.approved(8n, 0, v2, 2, 2),
+      events.rejected(8n, 1, v1, 3, 'ipfs://why'),
+    ]);
+    await indexerFor(chain).syncOnce();
+    const approvals = (await db.query('SELECT verifier, approvals_count, threshold FROM milestone_approvals WHERE campaign_id=$1 ORDER BY approvals_count', ['8'])).rows;
+    expect(approvals).toMatchObject([{ verifier: v1, approvals_count: 1, threshold: 2 }, { verifier: v2, approvals_count: 2, threshold: 2 }]);
+    const rej = (await db.query('SELECT verifier, reason, details_uri FROM milestone_rejections WHERE campaign_id=$1', ['8'])).rows[0];
+    expect(rej).toMatchObject({ verifier: v1, reason: 3, details_uri: 'ipfs://why' });
+  });
+
+  it('stores claimed and paid events (#206 #207)', async () => {
+    const chain = new FakeChain();
+    const campaign = chainCampaign({ id: 9n });
+    const r1 = account(); const r2 = account();
+    chain.campaigns.set(9n, campaign);
+    chain.pages.push([
+      events.created(9n, campaign.creator),
+      events.claimed(9n, 100n),
+      events.claimed(9n, 50n),
+      events.paid(9n, r1, 60n),
+      events.paid(9n, r2, 40n),
+    ]);
+    await indexerFor(chain).syncOnce();
+    expect((await db.query('SELECT sum(amount)::text AS total FROM milestone_claims WHERE campaign_id=$1', ['9'])).rows[0].total).toBe('150');
+    const paid = (await db.query('SELECT recipient, amount FROM milestone_payments WHERE campaign_id=$1 ORDER BY amount DESC', ['9'])).rows;
+    expect(paid).toEqual([{ recipient: r1, amount: '60' }, { recipient: r2, amount: '40' }]);
+  });
+
   // ── Issue #23: cursor-retention recovery ─────────────────────────────────
 
   describe('cursor-retention recovery', () => {

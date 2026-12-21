@@ -105,7 +105,8 @@ const STATUS_SQL = `CASE WHEN c.status = 'active' AND c.deadline < now() THEN 'e
 
 const CAMPAIGN_COLUMNS = `
   c.id, c.kind, ${STATUS_SQL} AS status, c.creator, c.beneficiary, c.verifier,
-  c.goal, c.raised, c.released, c.milestones, c.milestones_released AS "milestonesReleased",
+  c.goal, c.raised, c.released, COALESCE(cl.claimed_total, 0)::text AS "claimedTotal",
+  c.milestones, c.milestones_released AS "milestonesReleased",
   c.min_donation AS "minDonation", c.deadline, c.metadata_uri AS "metadataUri",
   c.created_at AS "createdAt", c.beneficiaries, c.milestone_due_dates AS "milestoneDueDates",
   COALESCE(dc.donor_count, 0) AS "donorCount",
@@ -132,6 +133,13 @@ const REFUND_COUNTS_JOIN = `
     FROM refunds
     GROUP BY campaign_id
   ) rc ON rc.campaign_id = c.id`;
+
+const CLAIM_TOTALS_JOIN = `
+  LEFT JOIN (
+    SELECT campaign_id, sum(amount)::numeric AS claimed_total
+    FROM milestone_claims
+    GROUP BY campaign_id
+  ) cl ON cl.campaign_id = c.id`;
 
 const CSV_HEADERS = [
   'type',
@@ -186,6 +194,7 @@ const campaignSchema = {
     goal: amount,
     raised: amount,
     released: amount,
+    claimedTotal: amount,
     milestones: { type: 'array', items: amount, description: 'Amount of each milestone' },
     milestonesReleased: { type: 'integer' },
     deadline: dateTime,
@@ -206,6 +215,28 @@ const proofRef = {
   },
 } as const;
 
+const approvalItem = {
+  type: 'object',
+  properties: {
+    verifier: { type: 'string' },
+    approvalsCount: { type: 'integer' },
+    threshold: { type: 'integer' },
+    txHash: { type: 'string' },
+    createdAt: dateTime,
+  },
+} as const;
+
+const rejectionItem = {
+  type: 'object',
+  properties: {
+    verifier: { type: 'string' },
+    reason: { type: 'integer' },
+    detailsUri: { type: 'string' },
+    txHash: { type: 'string' },
+    createdAt: dateTime,
+  },
+} as const;
+
 const milestoneSchema = {
   type: 'object',
   properties: {
@@ -217,6 +248,11 @@ const milestoneSchema = {
     txHash: nullableString,
     proofUri: nullableString,
     proof: proofRef,
+    challengeState: { type: ['string', 'null'], enum: ['proposed', 'blocked', 'finalized', null] },
+    readyAt: nullableDateTime,
+    blockedBy: nullableString,
+    approvals: { type: 'array', items: approvalItem },
+    rejections: { type: 'array', items: rejectionItem },
   },
 } as const;
 
@@ -235,10 +271,19 @@ const releaseItem = {
   properties: {
     index: { type: 'integer' },
     amount,
+    fee: amount,
+    netAmount: amount,
     proofUri: { type: 'string' },
     txHash: { type: 'string' },
     releasedAt: dateTime,
     proof: proofRef,
+    recipients: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { recipient: { type: 'string' }, amount },
+      },
+    },
   },
 } as const;
 
@@ -467,6 +512,7 @@ export async function campaignRoutes(app: FastifyInstance) {
        LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
        ${DONOR_COUNTS_JOIN}
        ${REFUND_COUNTS_JOIN}
+       ${CLAIM_TOTALS_JOIN}
        ${whereSql}
        ORDER BY ${orderBy}
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -510,29 +556,76 @@ export async function campaignRoutes(app: FastifyInstance) {
        LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
        ${DONOR_COUNTS_JOIN}
        ${REFUND_COUNTS_JOIN}
+       ${CLAIM_TOTALS_JOIN}
        WHERE c.id = $1`,
         [id.toString()],
       );
       const row = rows[0];
       if (!row) return notFound(reply, 'campaign');
 
-      const releases = await app.db.query(
-        `SELECT r.index, r.amount, r.fee, r.amount - r.fee AS "netAmount",
-              r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
-              r.created_at AS "releasedAt",
-              CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
-                'id', p.id, 'note', p.note, 'files', p.files) END AS proof
-       FROM milestone_releases r LEFT JOIN proofs p ON p.id = r.proof_id
-       WHERE r.campaign_id = $1`,
+      const [releasesRes, advancesRes, challengesRes, approvalsRes, rejectionsRes] = await Promise.all([
+        app.db.query(
+          `SELECT r.event_id, r.index, r.amount, r.fee, r.amount - r.fee AS "netAmount",
+                  r.proof_uri AS "proofUri", r.tx_hash AS "txHash",
+                  r.created_at AS "releasedAt",
+                  CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
+                    'id', p.id, 'note', p.note, 'files', p.files) END AS proof
+           FROM milestone_releases r LEFT JOIN proofs p ON p.id = r.proof_id
+           WHERE r.campaign_id = $1`,
+          [id.toString()],
+        ),
+        app.db.query(
+          `SELECT verifier, milestone_index AS "milestoneIndex", amount, tx_hash AS "txHash", created_at AS "createdAt"
+           FROM emergency_advances WHERE campaign_id=$1 ORDER BY created_at DESC`,
+          [id.toString()],
+        ),
+        app.db.query(
+          `SELECT milestone_index AS index, state, ready_at AS "readyAt", blocked_by AS "blockedBy"
+           FROM milestone_challenge_state WHERE campaign_id=$1`,
+          [id.toString()],
+        ),
+        app.db.query(
+          `SELECT milestone_index AS index, verifier, approvals_count AS "approvalsCount", threshold,
+                  tx_hash AS "txHash", created_at AS "createdAt"
+           FROM milestone_approvals WHERE campaign_id=$1 ORDER BY created_at ASC, event_id ASC`,
+          [id.toString()],
+        ),
+        app.db.query(
+          `SELECT milestone_index AS index, verifier, reason, details_uri AS "detailsUri",
+                  tx_hash AS "txHash", created_at AS "createdAt"
+           FROM milestone_rejections WHERE campaign_id=$1 ORDER BY created_at DESC, event_id DESC`,
+          [id.toString()],
+        ),
+      ]);
+      const base = app.config.PUBLIC_BASE_URL;
+      const paymentsRes = await app.db.query(
+        `SELECT recipient, amount, tx_hash AS "txHash" FROM milestone_payments WHERE campaign_id=$1 ORDER BY created_at ASC, event_id ASC`,
         [id.toString()],
       );
-      const base = app.config.PUBLIC_BASE_URL;
-      const byIndex = new Map(releases.rows.map((r) => [r.index, r]));
+      const paymentsByTx = new Map<string, { recipient: string; amount: string }[]>();
+      for (const p of paymentsRes.rows) {
+        const list = paymentsByTx.get(p.txHash) ?? [];
+        list.push({ recipient: p.recipient, amount: p.amount });
+        paymentsByTx.set(p.txHash, list);
+      }
+      const byIndex = new Map(releasesRes.rows.map((r) => [r.index, { ...r, recipients: paymentsByTx.get(r.txHash) ?? [] }]));
+      const challengeByIndex = new Map(challengesRes.rows.map((r) => [r.index, r]));
+      const approvalsByIndex = new Map<number, unknown[]>();
+      for (const a of approvalsRes.rows) {
+        const { index, ...rest } = a as { index: number } & Record<string, unknown>;
+        (approvalsByIndex.get(index) ?? approvalsByIndex.set(index, []).get(index)!).push(rest);
+      }
+      const rejectionsByIndex = new Map<number, unknown[]>();
+      for (const r of rejectionsRes.rows) {
+        const { index, ...rest } = r as { index: number } & Record<string, unknown>;
+        (rejectionsByIndex.get(index) ?? rejectionsByIndex.set(index, []).get(index)!).push(rest);
+      }
       const { metadataDescription, milestoneDueDates, ...campaign } = row;
       const dueDates = Array.isArray(milestoneDueDates) ? milestoneDueDates : [];
       const milestones = (row.milestones as string[]).map((amount, index) => {
         const release = byIndex.get(index);
         const due = dueDates[index];
+        const challenge = challengeByIndex.get(index);
         return {
           index,
           amount,
@@ -544,16 +637,16 @@ export async function campaignRoutes(app: FastifyInstance) {
           txHash: release?.txHash ?? null,
           proofUri: release?.proofUri ?? null,
           proof: release?.proof ? normalizeProofFiles(release.proof, base) : null,
+          challengeState: challenge?.state ?? null,
+          readyAt: challenge?.readyAt ?? null,
+          blockedBy: challenge?.blockedBy ?? null,
+          approvals: approvalsByIndex.get(index) ?? [],
+          rejections: rejectionsByIndex.get(index) ?? [],
         };
       });
 
-      const { metadataDescription, ...campaign } = row;
       if (campaign.metadata) campaign.metadata.description = metadataDescription;
-      const advances = await app.db.query(
-        `SELECT verifier, milestone_index AS "milestoneIndex", amount, tx_hash AS "txHash", created_at AS "createdAt" FROM emergency_advances WHERE campaign_id=$1 ORDER BY created_at DESC`,
-        [id.toString()],
-      );
-      return { ...campaign, milestones, emergencyAdvances: advances.rows };
+      return { ...campaign, milestones, emergencyAdvances: advancesRes.rows };
     },
   );
 
@@ -806,9 +899,23 @@ export async function campaignRoutes(app: FastifyInstance) {
       [id.toString(), q.limit, q.offset],
     );
     const base = app.config.PUBLIC_BASE_URL;
+    const txs = rows.map((r) => r.txHash);
+    const paymentsRes = txs.length
+      ? await app.db.query(
+          `SELECT tx_hash AS "txHash", recipient, amount FROM milestone_payments WHERE campaign_id=$1 AND tx_hash = ANY($2::text[]) ORDER BY created_at ASC, event_id ASC`,
+          [id.toString(), txs],
+        )
+      : { rows: [] as { txHash: string; recipient: string; amount: string }[] };
+    const paymentsByTx = new Map<string, { recipient: string; amount: string }[]>();
+    for (const p of paymentsRes.rows) {
+      const list = paymentsByTx.get(p.txHash) ?? [];
+      list.push({ recipient: p.recipient, amount: p.amount });
+      paymentsByTx.set(p.txHash, list);
+    }
     return {
       items: rows.map((r) => ({
         ...r,
+        recipients: paymentsByTx.get(r.txHash) ?? [],
         proof: r.proof ? normalizeProofFiles(r.proof, base) : null,
       })),
     };
