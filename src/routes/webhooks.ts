@@ -4,27 +4,7 @@ import { z } from 'zod';
 import { verifySignedRequest } from '../lib/auth.js';
 import { notFound, writeRateLimits } from '../lib/http.js';
 import { dateTime, errorResponse } from '../lib/openapi.js';
-
-/** Rejects URLs that would let a subscriber point a webhook at internal services. */
-function isPrivateHost(rawHost: string): boolean {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
-  if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80'))
-    return true;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const a = Number(ipv4[1]);
-  const b = Number(ipv4[2]);
-  return (
-    a === 10 ||
-    a === 127 ||
-    a === 0 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127)
-  );
-}
+import { isPrivateHostname } from '../lib/private-network.js';
 
 const campaignParam = z.object({ campaignId: z.coerce.bigint().nonnegative() });
 
@@ -34,7 +14,7 @@ export async function webhookRoutes(app: FastifyInstance) {
     const url = new URL(value);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
     if (url.username || url.password) return false;
-    return app.config.WEBHOOK_ALLOW_PRIVATE_URLS || !isPrivateHost(url.hostname);
+    return app.config.WEBHOOK_ALLOW_PRIVATE_URLS || !isPrivateHostname(url.hostname);
   }, 'must be an http(s) URL without embedded credentials or a private host');
 
   app.post(

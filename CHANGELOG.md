@@ -43,6 +43,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Stats history dates no longer shift by a day outside UTC
 - A blank search is treated as no search, and refunds are ordered deterministically
 - The TTL keeper keeps cancelled and expired campaigns alive only while donors can still reclaim money, and no longer extends completed ones (#240)
+- Webhook deliveries resolve the receiver's host before every send and are refused when it points at a private, loopback, link local or metadata address, so a public name cannot reach internal services (#232)
 
 ## [0.1.0] - 2026-10-04
 

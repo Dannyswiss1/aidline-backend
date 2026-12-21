@@ -1,5 +1,9 @@
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+
 import type { Db } from '../db/pool.js';
 import { webhookDeliveries } from '../metrics.js';
+import { isPrivateAddress } from '../lib/private-network.js';
 
 /**
  * Delivery worker for campaign webhooks. It runs on its own timer and only
@@ -33,25 +37,59 @@ interface DueDelivery {
   payload: unknown;
 }
 
-/** Default sender: one JSON POST per delivery with a bounded timeout. */
-export async function httpSend(url: string, payload: unknown): Promise<SendResult> {
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'user-agent': 'aidline-webhook/1.0',
-        'x-aidline-event': 'milestone_released',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
-    return { ok: true, status: res.status };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+/** Resolves a host name to its addresses. Injected so tests never need real DNS. */
+export type HostResolver = (hostname: string) => Promise<{ address: string }[]>;
+
+const resolveHost: HostResolver = (hostname) => lookup(hostname, { all: true, verbatim: true });
+
+/**
+ * #232: the subscription URL is checked when it is created, but a name can resolve to a private
+ * address and DNS can change after subscribing. So the host is resolved again before each
+ * delivery, and every address it returns must be public. Nothing resolving is also refused.
+ */
+export async function assertPublicDestination(
+  url: string,
+  resolve: HostResolver = resolveHost,
+): Promise<void> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) ? [{ address: host }] : await resolve(host);
+  if (addresses.length === 0) throw new Error(`no address found for ${host}`);
+  if (addresses.some(({ address }) => isPrivateAddress(address))) {
+    throw new Error(`${host} resolves to a private address`);
   }
 }
+
+export interface HttpSendOptions {
+  /** Development and tests only: lets deliveries reach private and loopback addresses. */
+  allowPrivate: boolean;
+  resolve?: HostResolver;
+}
+
+/** Builds the sender: one JSON POST per delivery with a bounded timeout. */
+export function createHttpSend({ allowPrivate, resolve }: HttpSendOptions): SendFn {
+  return async (url, payload) => {
+    try {
+      if (!allowPrivate) await assertPublicDestination(url, resolve);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'user-agent': 'aidline-webhook/1.0',
+          'x-aidline-event': 'milestone_released',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+      return { ok: true, status: res.status };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+}
+
+/** The default sender. It refuses private destinations. */
+export const httpSend: SendFn = createHttpSend({ allowPrivate: false });
 
 export interface ProcessResult {
   attempted: number;
