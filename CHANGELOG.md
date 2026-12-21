@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Two parallel implementations of indexer recovery, stats history and search were merged into one each; a migration renumbered and duplicate tables dropped
 - Stats history dates no longer shift by a day outside UTC
 - A blank search is treated as no search, and refunds are ordered deterministically
+- The TTL keeper keeps cancelled and expired campaigns alive only while donors can still reclaim money, and no longer extends completed ones (#240)
 
 ## [0.1.0] - 2026-10-04
 
