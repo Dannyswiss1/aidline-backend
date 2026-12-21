@@ -46,11 +46,24 @@ export const errorBody = {
 
 export const errorResponse = (description: string) => ({ ...errorBody, description }) as const;
 
+/** A proof file as the API returns it, in proof uploads, campaign proofs and releases. */
+export const proofFile = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    type: { type: 'string' },
+    size: { type: 'integer' },
+    url: { type: 'string' },
+    thumbnailUrl: { type: 'string' },
+    sha256: nullableString,
+  },
+} as const;
+
 /**
  * Converts a zod schema to the JSON Schema that OpenAPI documents. Input shape, so fields with
  * defaults are optional. Campaign ids are bigints in zod but digit strings on the wire.
  */
-function jsonSchema(schema: z.ZodType): Record<string, unknown> {
+export function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const json = z.toJSONSchema(schema, {
     io: 'input',
     unrepresentable: 'any',
@@ -66,21 +79,31 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 }
 
 /**
- * Route options that document path params and query string in OpenAPI. Fastify neither validates
- * nor serializes with these schemas: the handlers keep parsing with zod, so responses and error
- * bodies stay exactly as they were.
+ * Route options that document a route in OpenAPI: its summary, path params, query string and
+ * responses. Fastify neither validates nor serializes with these schemas. The handlers keep
+ * parsing with zod, and responses are sent exactly as the handler returns them, so a documented
+ * response can never drop or reshape a field.
  */
 export function documentRoute(options: {
   tag: string;
+  summary?: string;
+  description?: string;
   params?: z.ZodType;
   querystring?: z.ZodType;
+  body?: z.ZodType;
+  response?: Record<number, object>;
 }) {
   return {
     schema: {
       tags: [options.tag],
+      ...(options.summary !== undefined && { summary: options.summary }),
+      ...(options.description !== undefined && { description: options.description }),
       ...(options.params && { params: jsonSchema(options.params) }),
       ...(options.querystring && { querystring: jsonSchema(options.querystring) }),
+      ...(options.body && { body: jsonSchema(options.body) }),
+      ...(options.response && { response: options.response }),
     },
     validatorCompiler: () => () => true,
+    serializerCompiler: () => (data: unknown) => JSON.stringify(data),
   };
 }

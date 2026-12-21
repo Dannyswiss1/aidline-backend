@@ -3,10 +3,11 @@ import { z } from 'zod';
 
 import { verifySignedRequest } from '../lib/auth.js';
 import { notFound, writeRateLimits } from '../lib/http.js';
-import { dateTime, errorResponse } from '../lib/openapi.js';
+import { dateTime, errorResponse, jsonSchema, nullableString } from '../lib/openapi.js';
 import { isPrivateHostname } from '../lib/private-network.js';
 
 const campaignParam = z.object({ campaignId: z.coerce.bigint().nonnegative() });
+const webhookIdParam = z.object({ id: z.uuid() });
 
 /** Campaign-scoped webhook subscriptions for milestone release notifications. */
 export async function webhookRoutes(app: FastifyInstance) {
@@ -23,6 +24,7 @@ export async function webhookRoutes(app: FastifyInstance) {
       config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
+        params: jsonSchema(campaignParam),
         summary: "Subscribe a URL to a campaign's milestone releases",
         description:
           'The URL receives a POST for each milestone released on this campaign. Each address may subscribe once per campaign. Requires a wallet signature from the campaign creator (purpose webhooks:subscribe, bound to the campaign id).',
@@ -120,6 +122,7 @@ export async function webhookRoutes(app: FastifyInstance) {
     {
       schema: {
         tags: ['webhooks'],
+        params: jsonSchema(campaignParam),
         summary: "List a campaign's webhook subscriptions (creator only)",
         description:
           'Returns subscriptions without their URLs. Requires a wallet signature from the campaign creator bound to this campaign id.',
@@ -193,6 +196,7 @@ export async function webhookRoutes(app: FastifyInstance) {
       config: { rateLimit: writeRateLimits.webhooks },
       schema: {
         tags: ['webhooks'],
+        params: jsonSchema(webhookIdParam),
         summary: 'Delete a webhook subscription (campaign creator or admin only)',
         description:
           'Requires a wallet signature bound to the subscription campaign id (x-stellar-campaign). Allowed for the campaign creator and the configured admin wallet.',
@@ -256,7 +260,28 @@ export async function webhookRoutes(app: FastifyInstance) {
         summary: 'List delivery attempts for a webhook subscription (creator only)',
         description:
           'Requires a wallet signature from the campaign creator. Use the campaign id of the subscription as x-stellar-campaign.',
+        params: jsonSchema(webhookIdParam),
         response: {
+          200: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    status: { type: 'string', enum: ['pending', 'delivered', 'failed'] },
+                    attempts: { type: 'integer' },
+                    payload: { type: 'object', additionalProperties: true },
+                    lastError: nullableString,
+                    nextAttemptAt: dateTime,
+                    createdAt: dateTime,
+                  },
+                },
+              },
+            },
+          },
           401: errorResponse('A valid wallet signature bound to the campaign is required'),
           403: errorResponse('Only the campaign creator may read delivery history'),
           404: errorResponse('The subscription does not exist'),

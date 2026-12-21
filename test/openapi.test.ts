@@ -86,4 +86,21 @@ describe('OpenAPI document', () => {
     expect(missingFromDocs).toEqual([]);
     expect(removedFromApi).toEqual([]);
   });
+
+  // #226: every route declares what it returns. Only the routes listed in HIDDEN may go without.
+  it('documents a response for every route, apart from the hidden ones', async () => {
+    const spec = (await app.inject({ url: '/openapi.json' })).json();
+    const undocumented: string[] = [];
+    for (const [path, item] of Object.entries<Record<string, { responses?: object }>>(spec.paths)) {
+      for (const method of METHODS) {
+        const operation = item[method];
+        const route = normalise(method, path);
+        if (!operation || HIDDEN.has(route)) continue;
+        const codes = Object.keys(operation.responses ?? {}).filter((code) => code !== 'default');
+        if (codes.length === 0) undocumented.push(route);
+      }
+    }
+
+    expect(undocumented).toEqual([]);
+  });
 });

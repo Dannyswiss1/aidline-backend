@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `GET /verifiers/:address` includes `contractStats`, the verifier's track record from the contract's `verifier_stats`, cached for 30 seconds and left out when the read fails (#289)
 - `GET /campaigns?matching=true` lists campaigns with an active sponsor pool, and `matching=false` those without (#290)
 - `refundCount` on campaigns, the number of distinct donors who have reclaimed a refund, next to `donorCount` (#231)
+- `/openapi.json` documents the parameters and responses of every route, including alerts, webhooks, events, categories, proofs, the donor CSV export and the newer campaign and verifier routes. A test fails when a route documents no response (#226)
 
 ### Fixed
 
