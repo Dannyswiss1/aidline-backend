@@ -67,6 +67,7 @@ Every table and column, the migrations that create them, and the code that write
 | Webhook dispatcher | always                                                                        | at boot, then every `WEBHOOK_POLL_MS` (5 s)    |
 | GDACS poller       | `GDACS_ENABLED` is `true` (the default)                                       | at boot, then every `GDACS_POLL_MS` (5 min)    |
 | Daily stats        | always                                                                        | at boot, then every hour                       |
+| Nonce pruner       | always                                                                        | at boot, then every 5 minutes                  |
 | Event stream       | always, but live events only reach it in a process that also runs the indexer | as the indexer commits                         |
 
 Every job runs on its own timer and catches its own errors, so one failing job never stops the API, the indexer or another job. On `SIGINT` or `SIGTERM` the process stops the indexer and the timers, ends open event streams, closes the server and then the database pool.
@@ -75,13 +76,13 @@ Every job runs on its own timer and catches its own errors, so one failing job n
 
 ### Webhooks
 
-**What it does.** Sends a `POST` to each URL subscribed to a campaign when one of its milestones is released. Receivers and payloads are described in [WEBHOOKS.md](WEBHOOKS.md).
+**What it does.** Sends a signed `POST` to each URL subscribed to a campaign when one of its selected events happens. Each request carries `x-aidline-signature`, an HMAC-SHA256 of the timestamp and body keyed with the subscription's secret (#235). Receivers and payloads are described in [WEBHOOKS.md](WEBHOOKS.md).
 
 **When it runs.** In two steps. When the indexer writes a `milestone_released` event, `src/webhooks/deliveries.ts` queues one delivery per subscription inside the same transaction, so a delivery exists exactly when the release is committed. The dispatcher in `src/webhooks/dispatcher.ts` then runs on its own timer, every `WEBHOOK_POLL_MS`. Each tick claims up to 50 due deliveries with `FOR UPDATE SKIP LOCKED`, so two instances never claim the same row at once.
 
 **What it writes.** `webhook_subscriptions` from the API (`POST /campaigns/:id/webhooks` and `DELETE /webhooks/:id`). `webhook_deliveries` from the indexer (new rows, unique per subscription and chain event) and from the dispatcher (`attempts`, `status`, `next_attempt_at` and `last_error`).
 
-**How it fails.** A request times out after 5 seconds. Any error or non 2xx response is retried with backoff that doubles from 1 second up to 5 minutes, and after `WEBHOOK_MAX_ATTEMPTS` the delivery is marked `failed` with its last error kept. The attempt is counted when the row is claimed, so if the process dies mid batch the row is retried about 5 minutes later. A receiver can therefore get the same delivery twice and should deduplicate on `eventId`. A replayed chain event never queues a second delivery. A dispatcher tick that fails is logged and the next tick tries again.
+**How it fails.** A request times out after 5 seconds. Redirects are never followed, and a `3xx` is a failed attempt (#233). Any error or non 2xx response is retried with backoff that doubles from 1 second up to 5 minutes, and after `WEBHOOK_MAX_ATTEMPTS` the delivery is marked `failed` with its last error kept. The attempt is counted when the row is claimed, so if the process dies mid batch the row is retried about 5 minutes later. A receiver can therefore get the same delivery twice and should deduplicate on `eventId`. A replayed chain event never queues a second delivery. A dispatcher tick that fails is logged and the next tick tries again.
 
 ### Event stream
 
@@ -136,9 +137,9 @@ Every job runs on its own timer and catches its own errors, so one failing job n
 | `admin:verifier-applications` | `GET /verifiers/applications`                                 | always. The signer must be `ADMIN_WALLET_ADDRESS`                       |
 | `webhooks:list`               | `GET /campaigns/:id/webhooks`, `GET /webhooks/:id/deliveries` | always. The signer must be the campaign creator                         |
 
-**What it writes.** Nothing to the database. Used nonces are kept in memory until their 5 minute window closes.
+**What it writes.** One `used_nonces` row per accepted signature, keyed by purpose, address and nonce, kept until the signature's own 5 minute window closes. A timer deletes expired rows every 5 minutes.
 
-**How it fails.** Missing or malformed headers, a timestamp more than 5 minutes from the server's clock, a bad signature or a reused nonce return `401`. A valid signature from the wrong wallet returns `403`. A nonce is only recorded after its signature checks out, so nobody can use up someone else's nonce. The nonce list is per process and starts empty after a restart: within the 5 minute window, a captured signature could be replayed once against each other instance or after a restart.
+**How it fails.** Missing or malformed headers, a timestamp more than 5 minutes from the server's clock, a bad signature or a reused nonce return `401`. A valid signature from the wrong wallet returns `403`. A nonce is only recorded after its signature checks out, so nobody can use up someone else's nonce. Nonces live in Postgres, so a captured signature cannot be replayed against another instance or after a restart (#236). One insert decides whether a nonce is new, so two concurrent uses of one signature cannot both succeed. If the database is down, signed routes fail with `503` like any other route.
 
 ## Linking off chain data
 

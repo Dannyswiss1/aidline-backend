@@ -101,7 +101,8 @@ describe('parseCampaign', () => {
   });
 
   it('returns null when an older campaign snapshot has no minimum donation', () => {
-    const { min_donation: _legacyValue, ...legacyCampaign } = raw;
+    const legacyCampaign: Record<string, unknown> = { ...raw };
+    delete legacyCampaign.min_donation;
     expect(parseCampaign(legacyCampaign).minDonation).toBeNull();
   });
 });

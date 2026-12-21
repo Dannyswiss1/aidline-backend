@@ -47,7 +47,10 @@ Liveness probe: `200 { "ok": true }` while the process is running. It does not t
 Readiness probe for load balancers and orchestrators.
 
 ```json
-{ "ready": true, "checks": { "database": "ok", "indexer": "ok", "storage": "ok", "contract": "ok" } }
+{
+  "ready": true,
+  "checks": { "database": "ok", "indexer": "ok", "storage": "ok", "contract": "ok" }
+}
 ```
 
 Returns `503` when the database cannot be reached (`checks.database` is `unavailable`), when the configured contract is paused (`checks.contract` is `paused`), or when the indexer is enabled but has not written in the last 60 seconds (`checks.indexer` is `not_synced`, `stale` or `unavailable`). The contract check is `unavailable` if its state cannot be read. `checks.storage` is `unavailable` when the proof storage driver cannot be reached: an unreadable local upload directory, or an S3 endpoint that fails the signed read. Storage is checked whether or not the indexer is enabled. When the indexer is disabled (`INDEXER_ENABLED=false` or no `AIDLINE_CONTRACT_ID`), the indexer check is skipped.
@@ -257,6 +260,33 @@ Query: `limit` (max 100, default 20), `offset`. Releases that share a timestamp 
 | 404    | `not_found`        | Campaign id does not exist         |
 | 400    | `validation_error` | Campaign id is not a valid integer |
 
+### `GET /campaigns/:id/verifier-history`
+
+Verifier reassignments of one campaign, newest first, from the contract's `vf_reass` events. Each item has `oldVerifier`, `newVerifier`, `txHash`, `ledger` and `changedAt`. Query: `limit` (max 100, default 20), `offset`.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 404    | `not_found`        | Campaign id does not exist         |
+| 400    | `validation_error` | Campaign id is not a valid integer |
+
+### `GET /campaigns/:id/slashed-bonds`
+
+Verifier bonds slashed on one campaign, newest first, plus `recoveredTotal`, the sum of every slash on the campaign as an exact stroop string. Each item has `verifier`, `amount`, `txHash`, `ledger` and `slashedAt`. Query: `limit` (max 100, default 20), `offset`.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 404    | `not_found`        | Campaign id does not exist         |
+| 400    | `validation_error` | Campaign id is not a valid integer |
+
+### `GET /campaigns/:id/storage-expiry`
+
+An estimate of when the campaign's on-chain storage next expires, using the same math as the TTL keeper. Returns `campaignId`, `anchorLedger` (the last TTL extension, or the creation ledger), `campaignTtlLedgers`, `expirationLedger`, `currentLedger` and `ledgersRemaining` (both `null` before the indexer has seen a ledger) and `estimatedExpiresAt`, which assumes about 5 seconds per ledger. The contract is the authority; this is a guide.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 404    | `not_found`        | Campaign id does not exist         |
+| 400    | `validation_error` | Campaign id is not a valid integer |
+
 ### `GET /campaigns/:id/export.csv`
 
 Returns a CSV file containing the complete financial activity for a campaign: donations, milestone releases, and refunds.
@@ -345,7 +375,7 @@ timestamp: <timestamp>
 nonce: <nonce>
 ```
 
-For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. For webhook listing use `purpose: webhooks:list` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
+For proofs use `purpose: proof:upload` and an extra final line `campaign: <campaignId>`. For webhook listing use `purpose: webhooks:list` and an extra final line `campaign: <campaignId>`. `signRequest` in `src/lib/auth.ts` shows the canonical construction; the same function is used in the tests. A captured signature cannot be replayed (nonce, stored in Postgres so it holds across restarts and instances) or reused on another route (purpose) or campaign (bound id). The frontend must add message signing to both upload flows.
 
 ### `GET /metadata/:id`
 
@@ -592,17 +622,17 @@ Campaign organisers can subscribe a URL to donation, milestone release, cancella
 
 ### `POST /campaigns/:id/webhooks`
 
-Body `{ "url": "https://example.org/hook", "eventTypes": ["donation", "milestone_released", "cancellation", "refund"] }`. `eventTypes` is optional and defaults to `["milestone_released"]` for compatibility. Returns `201 { id, campaignId, url, createdAt, eventTypes }`. `409 already_subscribed` when the same URL is already registered. Private hosts and embedded credentials are rejected unless `WEBHOOK_ALLOW_PRIVATE_URLS=true`.
+Body `{ "url": "https://example.org/hook", "eventTypes": ["donation", "milestone_released", "cancellation", "refund"] }`. `eventTypes` is optional and defaults to `["milestone_released"]` for compatibility. Returns `201 { id, campaignId, url, createdAt, eventTypes, secret }`. `secret` is the key for the `x-aidline-signature` HMAC on every delivery, and is shown only in this response; see [WEBHOOKS.md](WEBHOOKS.md#verifying-signatures). `409 already_subscribed` when the same URL is already registered. Private hosts, in any spelling (numeric hosts such as `2130706433`, IPv4 mapped IPv6 such as `[::ffff:127.0.0.1]`), and embedded credentials are rejected unless `WEBHOOK_ALLOW_PRIVATE_URLS=true`. Deliveries never follow redirects; a `3xx` counts as a failed attempt.
 
 ### `GET /campaigns/:id/webhooks`
 
 Returns `{ items: [{ id, campaignId, eventTypes, createdAt }] }`. URLs are never included in the response. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` matching the campaign id; the signer must be the campaign creator.
 
-| Status | body `error`   | Condition                                               |
-| ------ | -------------- | ------------------------------------------------------- |
-| 401    | `unauthorized` | Missing, expired, invalid or replayed signature         |
+| Status | body `error`   | Condition                                                   |
+| ------ | -------------- | ----------------------------------------------------------- |
+| 401    | `unauthorized` | Missing, expired, invalid or replayed signature             |
 | 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch |
-| 404    | `not_found`    | Campaign does not exist                                 |
+| 404    | `not_found`    | Campaign does not exist                                     |
 
 ### `DELETE /webhooks/:id`
 
@@ -612,11 +642,11 @@ Unsubscribes and removes pending deliveries. Returns `204`.
 
 Returns `{ items: [...] }` with `status`, `attempts`, `nextAttemptAt`, `lastError`, `payload` and `createdAt`, for debugging a receiver. Requires the wallet signature headers with `purpose: webhooks:list` and `x-stellar-campaign` set to the subscription's campaign id; the signer must be the campaign creator.
 
-| Status | body `error`   | Condition                                                        |
-| ------ | -------------- | ---------------------------------------------------------------- |
-| 401    | `unauthorized` | Missing, expired, invalid or replayed signature                  |
-| 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch      |
-| 404    | `not_found`    | Subscription does not exist                                      |
+| Status | body `error`   | Condition                                                   |
+| ------ | -------------- | ----------------------------------------------------------- |
+| 401    | `unauthorized` | Missing, expired, invalid or replayed signature             |
+| 403    | `forbidden`    | Signer is not the campaign creator, or campaign id mismatch |
+| 404    | `not_found`    | Subscription does not exist                                 |
 
 The POST body for a delivery:
 

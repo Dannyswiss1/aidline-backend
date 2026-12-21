@@ -82,13 +82,13 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 
 ## Webhooks
 
-| Variable                     | Default | Notes                                                             |
-| ---------------------------- | ------- | ----------------------------------------------------------------- |
-| `WEBHOOK_POLL_MS`                  | `5000`  | How often due deliveries are sent                                 |
-| `WEBHOOK_MAX_ATTEMPTS`             | `5`     | Attempts before a delivery is marked failed                       |
-| `WEBHOOK_DELIVERY_RETENTION_DAYS`  | `90`    | Days to retain delivery history; each subscription's latest result is always kept |
-| `WEBHOOK_ALLOW_PRIVATE_URLS`       | `false` | Allow local/private receiver URLs. Only for development and tests |
-| `WEBHOOK_MAX_PER_CAMPAIGN`         | `20`    | Maximum webhook subscriptions one campaign may hold. Extra subscribes get 422 |
+| Variable                          | Default | Notes                                                                             |
+| --------------------------------- | ------- | --------------------------------------------------------------------------------- |
+| `WEBHOOK_POLL_MS`                 | `5000`  | How often due deliveries are sent                                                 |
+| `WEBHOOK_MAX_ATTEMPTS`            | `5`     | Attempts before a delivery is marked failed                                       |
+| `WEBHOOK_DELIVERY_RETENTION_DAYS` | `90`    | Days to retain delivery history; each subscription's latest result is always kept |
+| `WEBHOOK_ALLOW_PRIVATE_URLS`      | `false` | Allow local/private receiver URLs. Only for development and tests                 |
+| `WEBHOOK_MAX_PER_CAMPAIGN`        | `20`    | Maximum webhook subscriptions one campaign may hold. Extra subscribes get 422     |
 
 ## Event stream
 
@@ -99,13 +99,15 @@ Either driver serves files from `${PUBLIC_BASE_URL}/uploads/<key>`, so proof URI
 
 ## TTL keeper
 
-| Variable                       | Default   | Notes                                                                                                   |
-| ------------------------------ | --------- | ------------------------------------------------------------------------------------------------------- |
-| `AIDLINE_KEEPER_SECRET`        | empty     | Secret key of the funded account that signs TTL extension transactions. See [KEEPER.md](KEEPER.md)      |
-| `CAMPAIGN_TTL_LEDGERS`         | `172800`  | Expected storage TTL the contract grants each campaign. Must match the value compiled into the contract |
-| `KEEPER_TTL_THRESHOLD_LEDGERS` | `7200`    | Ledgers before expiry at which the keeper starts extending (~10 hours at 5 s per ledger)                |
-| `KEEPER_INTERVAL_MS`           | `3600000` | How often the TTL sweep runs in milliseconds (minimum `60000`)                                          |
-| `KEEPER_ALLOW_ADMIN_KEY`       | `false`   | Allow production startup when the keeper key is the contract admin (not recommended)                    |
+| Variable                         | Default    | Notes                                                                                                   |
+| -------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------- |
+| `AIDLINE_KEEPER_SECRET`          | empty      | Secret key of the funded account that signs TTL extension transactions. See [KEEPER.md](KEEPER.md)      |
+| `CAMPAIGN_TTL_LEDGERS`           | `172800`   | Expected storage TTL the contract grants each campaign. Must match the value compiled into the contract |
+| `KEEPER_TTL_THRESHOLD_LEDGERS`   | `7200`     | Ledgers before expiry at which the keeper starts extending (~10 hours at 5 s per ledger)                |
+| `KEEPER_INTERVAL_MS`             | `3600000`  | How often the TTL sweep runs in milliseconds (minimum `60000`)                                          |
+| `KEEPER_ALLOW_ADMIN_KEY`         | `false`    | Allow production startup when the keeper key is the contract admin (not recommended)                    |
+| `KEEPER_MAX_CAMPAIGNS_PER_SWEEP` | `50`       | Most campaigns one sweep extends. The ones closest to expiry go first; the rest wait for the next sweep |
+| `KEEPER_FEE_BUDGET_STROOPS`      | `10000000` | Most base fees, in stroops, one sweep may spend before it stops early                                   |
 
 If `AIDLINE_KEEPER_SECRET` is empty, every extension attempt is logged as an error and no campaign TTLs are extended. See [KEEPER.md](KEEPER.md) for how to create and fund the keeper key.
 
@@ -121,22 +123,21 @@ The backend never moves funds, but the TTL keeper does sign a transaction, so `A
 
 `REQUIRE_SIGNED_WRITES` (default `false`) makes the metadata and proof write routes reject requests that are not signed by a wallet. It protects a campaign's metadata and proof uploads from anyone who only knows its id. Routes that take a signature always check it, whatever the flag says. The flag only controls whether the metadata and proof writes require one.
 
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `REQUIRE_SIGNED_WRITES` | `false` | Require a wallet signature on metadata and proof writes |
-| `ADMIN_WALLET_ADDRESS` | empty | Admin wallet. It may also delete any campaign's webhook subscriptions |
+| Variable                | Default | Notes                                                                 |
+| ----------------------- | ------- | --------------------------------------------------------------------- |
+| `REQUIRE_SIGNED_WRITES` | `false` | Require a wallet signature on metadata and proof writes               |
+| `ADMIN_WALLET_ADDRESS`  | empty   | Admin wallet. It may also delete any campaign's webhook subscriptions |
 
 Keep it `false` until the frontend signs its requests. Turning it on earlier blocks campaign creation and proof uploads. See the rollout order in [DEPLOYMENT.md](DEPLOYMENT.md#turning-on-signed-writes).
 
 What a client sends, as headers:
 
-| Header                  | Value                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------- |
-| `x-stellar-address`     | The signer's Stellar account address (`G...`)                                               |
-| `x-stellar-timestamp`   | Current time in milliseconds since the epoch. Accepted within 5 minutes of server time      |
-| `x-stellar-nonce`       | A random string of 8 to 128 characters, used once per signer and purpose                     |
-| `x-stellar-signature`   | Base64 ed25519 signature, 64 bytes, over the message built by `buildSignedMessage` in `src/lib/auth.ts` |
-| `x-stellar-campaign`    | The campaign id. Required on routes that act on a campaign, and included in the signed message |
+| Header                | Value                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `x-stellar-address`   | The signer's Stellar account address (`G...`)                                                           |
+| `x-stellar-timestamp` | Current time in milliseconds since the epoch. Accepted within 5 minutes of server time                  |
+| `x-stellar-nonce`     | A random string of 8 to 128 characters, used once per signer and purpose                                |
+| `x-stellar-signature` | Base64 ed25519 signature, 64 bytes, over the message built by `buildSignedMessage` in `src/lib/auth.ts` |
+| `x-stellar-campaign`  | The campaign id. Required on routes that act on a campaign, and included in the signed message          |
 
-The signed message includes a purpose string, so a signature for one action cannot be replayed as another. Nonces are kept in memory per process for the same 5-minute window.
-
+The signed message includes a purpose string, so a signature for one action cannot be replayed as another. Used nonces are stored in Postgres (`used_nonces`) for the same 5-minute window, so a signature cannot be replayed after a restart or against another instance.

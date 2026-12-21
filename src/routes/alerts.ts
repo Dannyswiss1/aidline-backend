@@ -22,6 +22,7 @@ const alert = {
     url: nullableString,
     publishedAt: { type: ['string', 'null'], format: 'date-time' },
     fetchedAt: dateTime,
+    campaignIds: { type: 'array', items: { type: 'string' } },
   },
 } as const;
 
@@ -29,47 +30,15 @@ const alert = {
 export async function alertRoutes(app: FastifyInstance) {
   app.get(
     '/alerts',
-    {
-      schema: {
-        tags: ['alerts'],
-        summary: 'Recent GDACS alerts, optionally filtered by country and event type',
-        querystring: {
-          type: 'object',
-          properties: {
-            severity: { type: 'string', enum: ['orange', 'red'] },
-            country: { type: 'string' },
-            eventType: { type: 'string' },
-            limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
-            offset: { type: 'integer', minimum: 0, default: 0 },
-          },
-        },
-        response: {
-          200: {
-            type: 'object',
-            properties: {
-              items: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    eventType: { type: 'string' },
-                    severity: { type: 'string', enum: ['orange', 'red'] },
-                    title: { type: 'string' },
-                    location: { type: ['string', 'null'] },
-                    country: { type: ['string', 'null'] },
-                    url: { type: ['string', 'null'] },
-                    publishedAt: { type: ['string', 'null'], format: 'date-time' },
-                    fetchedAt: { type: 'string', format: 'date-time' },
-                    campaignIds: { type: 'array', items: { type: 'string' } },
-                  },
-                },
-              },
-            },
-          },
-        },
+    documentRoute({
+      tag: 'alerts',
+      summary: 'Recent GDACS alerts, optionally filtered by country and event type',
+      querystring: query,
+      response: {
+        200: { type: 'object', properties: { items: { type: 'array', items: alert } } },
+        400: errorResponse('A query value is invalid'),
       },
-    },
+    }),
     async (req) => {
       const q = query.parse(req.query);
       const { rows } = await app.db.query(
@@ -89,25 +58,6 @@ export async function alertRoutes(app: FastifyInstance) {
          ORDER BY a.published_at DESC NULLS LAST, a.fetched_at DESC
          LIMIT $4 OFFSET $5`,
         [q.severity ?? null, q.country ?? null, q.eventType ?? null, q.limit, q.offset],
-    documentRoute({
-      tag: 'alerts',
-      summary: 'Recent GDACS disaster alerts, newest first',
-      querystring: query,
-      response: {
-        200: { type: 'object', properties: { items: { type: 'array', items: alert } } },
-        400: errorResponse('A query value is invalid'),
-      },
-    }),
-    async (req) => {
-      const q = query.parse(req.query);
-      const { rows } = await app.db.query(
-        `SELECT id, event_type AS "eventType", severity, title, location, country, url,
-                published_at AS "publishedAt", fetched_at AS "fetchedAt"
-         FROM gdacs_alerts
-         WHERE ($1::text IS NULL OR severity = $1)
-         ORDER BY published_at DESC NULLS LAST, fetched_at DESC
-         LIMIT $2 OFFSET $3`,
-        [q.severity ?? null, q.limit, q.offset],
       );
       return { items: rows };
     },

@@ -162,4 +162,3 @@ Signed writes protect metadata and proof uploads. Roll them out in this order:
 4. Watch for 401 responses on metadata and proof writes. Roll back by setting the flag to `false` and restarting.
 
 Campaign-scoped actions such as listing a campaign's webhook subscriptions, and deleting one, always require a signature. They don't depend on this flag.
-

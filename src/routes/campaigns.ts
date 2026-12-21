@@ -930,10 +930,9 @@ export async function campaignRoutes(app: FastifyInstance) {
         app.db.query<{
           created_ledger: number;
           ttl_extended_ledger: number | null;
-        }>(
-          `SELECT created_ledger, ttl_extended_ledger FROM campaigns WHERE id = $1`,
-          [id.toString()],
-        ),
+        }>(`SELECT created_ledger, ttl_extended_ledger FROM campaigns WHERE id = $1`, [
+          id.toString(),
+        ]),
         app.db.query<{ latest_ledger: string | null; updated_at: Date | null }>(
           `SELECT latest_ledger, updated_at FROM indexer_state WHERE id = 1`,
         ),

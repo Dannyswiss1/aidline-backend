@@ -138,9 +138,7 @@ describe('loadConfig', () => {
 describe('docs/ENVIRONMENT.md', () => {
   const doc = readFileSync(new URL('../docs/ENVIRONMENT.md', import.meta.url), 'utf8');
   // Variables are the first cell of a table row, for example "| `PORT` | ...".
-  const documented = new Set(
-    [...doc.matchAll(/^\| `([A-Z][A-Z0-9_]*)`\s*\|/gm)].map((m) => m[1]!),
-  );
+  const documented = new Set([...doc.matchAll(/^\| `([A-Z][A-Z0-9_]*)`\s*\|/gm)].map((m) => m[1]!));
   const configured = new Set(Object.keys(configSchema.shape));
 
   it('lists every setting in src/config.ts', () => {

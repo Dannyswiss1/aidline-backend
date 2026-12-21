@@ -153,21 +153,19 @@ describe('Indexer', () => {
     expect((await app.inject({ url: '/health' })).json()).toMatchObject({ paused: true });
     expect((await app.inject({ url: '/ready' })).statusCode).toBe(503);
 
-    chain.pages.push([
-      events.unpaused(),
-      events.tokenAllowlistUpdated(token, false),
-      allowEvent,
-    ]);
+    chain.pages.push([events.unpaused(), events.tokenAllowlistUpdated(token, false), allowEvent]);
     await indexerFor(chain).syncOnce();
 
     expect((await app.inject({ url: '/config' })).json()).toMatchObject({ paused: false });
     expect((await app.inject({ url: '/tokens' })).json()).toEqual({ items: [] });
     expect((await app.inject({ url: '/ready' })).statusCode).toBe(200);
     expect(
-      (await db.query<{ count: number }>(
-        `SELECT count(*)::int AS count FROM indexed_events
+      (
+        await db.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM indexed_events
          WHERE event_type IN ('contract_paused', 'contract_unpaused', 'contract_upgraded', 'contract_migrated')`,
-      )).rows[0]?.count,
+        )
+      ).rows[0]?.count,
     ).toBe(4);
   });
 

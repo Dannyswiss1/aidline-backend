@@ -531,7 +531,11 @@ describe('proof upload form limits', () => {
 
 describe('uploaded file downloads', () => {
   it('serves a PDF as an attachment with a safe file name', async () => {
-    await app.storage.put('proofs/dl-test/evil name.pdf', Buffer.from('%PDF-1.4 test'), 'application/pdf');
+    await app.storage.put(
+      'proofs/dl-test/evil name.pdf',
+      Buffer.from('%PDF-1.4 test'),
+      'application/pdf',
+    );
     const res = await app.inject({ method: 'GET', url: '/uploads/proofs/dl-test/evil%20name.pdf' });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('application/pdf');

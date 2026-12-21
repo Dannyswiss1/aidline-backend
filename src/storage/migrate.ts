@@ -59,7 +59,10 @@ async function main(): Promise<void> {
   }
 
   // Always write to S3 here, whatever STORAGE_DRIVER says, so the command can run before the switch.
-  const report = await migrateLocalToTarget(config, createStorage({ ...config, STORAGE_DRIVER: 's3' }));
+  const report = await migrateLocalToTarget(
+    config,
+    createStorage({ ...config, STORAGE_DRIVER: 's3' }),
+  );
   console.log(JSON.stringify(report, null, 2));
   if (report.conflicts.length > 0) process.exitCode = 1;
 }

@@ -221,12 +221,25 @@
     "sponsor": "text",
     "amount": "numeric"
   },
+  "used_nonces": {
+    "key": "text",
+    "expires_at": "timestamp with time zone"
+  },
   "verifier_bond_events": {
     "event_id": "text",
     "event_type": "text",
     "verifier": "text",
     "campaign_id": "bigint",
     "amount": "numeric",
+    "ledger": "integer",
+    "tx_hash": "text",
+    "created_at": "timestamp with time zone"
+  },
+  "verifier_reassignments": {
+    "event_id": "text",
+    "campaign_id": "bigint",
+    "old_verifier": "text",
+    "new_verifier": "text",
     "ledger": "integer",
     "tx_hash": "text",
     "created_at": "timestamp with time zone"
@@ -261,6 +274,7 @@
     "campaign_id": "bigint",
     "url": "text",
     "created_at": "timestamp with time zone",
-    "event_types": "ARRAY"
+    "event_types": "ARRAY",
+    "secret": "text"
   }
 }

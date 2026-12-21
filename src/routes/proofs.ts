@@ -133,7 +133,9 @@ export async function proofRoutes(app: FastifyInstance) {
     if (app.config.REQUIRE_SIGNED_WRITES) {
       // The campaign id is bound into the signed message, so a signature for one campaign cannot
       // be reused for another.
-      const identity = verifySignedRequest(req, reply, 'proof:upload', { requireCampaign: true });
+      const identity = await verifySignedRequest(req, reply, 'proof:upload', {
+        requireCampaign: true,
+      });
       if (!identity) return reply;
       signer = identity.address;
       signedCampaign = identity.campaignId ?? null;
@@ -150,7 +152,11 @@ export async function proofRoutes(app: FastifyInstance) {
       for await (const part of req.parts()) {
         if (part.type === 'field') {
           const truncated = part as { fieldnameTruncated?: boolean; valueTruncated?: boolean };
-          if (truncated.fieldnameTruncated || truncated.valueTruncated || fieldCount >= MAX_FORM_FIELDS) {
+          if (
+            truncated.fieldnameTruncated ||
+            truncated.valueTruncated ||
+            fieldCount >= MAX_FORM_FIELDS
+          ) {
             return reply.code(400).send({
               error: 'invalid_field',
               message: `Form may have up to ${MAX_FORM_FIELDS} fields, each within the size limit`,

@@ -69,7 +69,10 @@ export async function metadataRoutes(app: FastifyInstance) {
     async (req, reply) => {
       // #7: with REQUIRE_SIGNED_WRITES on, the creator must prove control of a Stellar address so
       // the endpoint cannot be used anonymously.
-      if (app.config.REQUIRE_SIGNED_WRITES && !verifySignedRequest(req, reply, 'metadata:create')) {
+      if (
+        app.config.REQUIRE_SIGNED_WRITES &&
+        !(await verifySignedRequest(req, reply, 'metadata:create'))
+      ) {
         return reply;
       }
       const m = body.parse(req.body);
@@ -98,10 +101,6 @@ export async function metadataRoutes(app: FastifyInstance) {
     },
   );
 
-  app.get('/metadata/:id', async (req, reply) => {
-    const { id } = z.object({ id: z.uuid() }).parse(req.params);
-    const { rows } = await app.db.query(
-      `SELECT id, title, summary, description, location, organizer, category, alert_id AS "alertId",
   app.get(
     '/metadata/:id',
     documentRoute({
@@ -120,6 +119,7 @@ export async function metadataRoutes(app: FastifyInstance) {
             organizer: nullableString,
             category: nullableString,
             imageUrl: nullableString,
+            alertId: nullableString,
             createdAt: dateTime,
           },
         },
@@ -131,7 +131,7 @@ export async function metadataRoutes(app: FastifyInstance) {
       const { id } = z.object({ id: z.uuid() }).parse(req.params);
       const { rows } = await app.db.query(
         `SELECT id, title, summary, description, location, organizer, category,
-              image_url AS "imageUrl",
+              alert_id AS "alertId", image_url AS "imageUrl",
               created_at AS "createdAt"
        FROM campaign_metadata WHERE id = $1`,
         [id],

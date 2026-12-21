@@ -11,6 +11,7 @@ import { Indexer } from './indexer/indexer.js';
 import { startTtlKeeperScheduler } from './indexer/keeper.js';
 import { startDailySnapshotScheduler } from './indexer/stats.js';
 import { startGdacsScheduler } from './jobs/gdacs.js';
+import { startNoncePruner } from './lib/auth.js';
 import { AidlineContract } from './stellar/contract.js';
 import { createHttpSend, startWebhookDispatcher } from './webhooks/dispatcher.js';
 
@@ -173,9 +174,11 @@ async function main() {
     app.log.child({ module: 'webhooks' }),
     config.WEBHOOK_MAX_ATTEMPTS,
     config.WEBHOOK_POLL_MS,
-    createHttpSend({ allowPrivate: config.WEBHOOK_ALLOW_PRIVATE_URLS }),
     config.WEBHOOK_DELIVERY_RETENTION_DAYS,
+    createHttpSend({ allowPrivate: config.WEBHOOK_ALLOW_PRIVATE_URLS }),
   );
+
+  const nonceTimer = startNoncePruner(db, app.log.child({ module: 'auth' }));
 
   const shutdown = async () => {
     indexer?.stop();
@@ -183,6 +186,7 @@ async function main() {
     clearInterval(statsTimer);
     gdacsScheduler?.stop();
     clearInterval(webhookTimer);
+    clearInterval(nonceTimer);
     await app.close();
     await db.end();
     process.exit(0);

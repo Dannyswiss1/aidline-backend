@@ -4,6 +4,7 @@ import { Keypair } from '@stellar/stellar-sdk';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import type { Db } from '../db/pool.js';
 import { stellarAddress } from './http.js';
 
 /**
@@ -19,7 +20,9 @@ import { stellarAddress } from './http.js';
  * Two details make a captured signature useless to an attacker:
  *
  *  - `timestamp` is bounded to a small clock-skew window, and
- *  - `nonce` is one-time, tracked in memory until the window closes.
+ *  - `nonce` is one-time. Used nonces are stored in Postgres (`used_nonces`) until the
+ *    signature would have expired anyway, so a replay is refused by every instance and
+ *    after a restart (#236).
  *
  * The `purpose` is part of the signed text, so an admin signature cannot be
  * replayed as an upload signature (or vice versa). Routes that act on a
@@ -96,19 +99,34 @@ export function signRequest(
 }
 
 const MAX_AGE_MS = 5 * 60 * 1000;
-const usedNonces = new Map<string, number>();
 
 function isFresh(now: number, timestamp: number): boolean {
   return Math.abs(now - timestamp) <= MAX_AGE_MS;
 }
 
-function consumeOnce(key: string, now: number): boolean {
-  for (const [stored, expiresAt] of usedNonces) {
-    if (expiresAt <= now) usedNonces.delete(stored);
-  }
-  if (usedNonces.has(key)) return false;
-  usedNonces.set(key, now + MAX_AGE_MS);
-  return true;
+/**
+ * Records a nonce as used. Returns false when it was already used and has not expired.
+ *
+ * A signature is accepted until `timestamp + MAX_AGE_MS`, so the nonce is kept exactly that
+ * long. One statement decides it: the insert succeeds for a new key, and replaces a row only
+ * once that row has expired, so two instances racing on the same nonce cannot both win.
+ */
+async function consumeOnce(db: Db, key: string, timestamp: number, now: number): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `INSERT INTO used_nonces (key, expires_at) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at
+     WHERE used_nonces.expires_at <= $3`,
+    [key, new Date(timestamp + MAX_AGE_MS), new Date(now)],
+  );
+  return rowCount === 1;
+}
+
+/** Deletes nonces whose signatures can no longer be accepted. Returns how many were removed. */
+export async function pruneExpiredNonces(db: Db, now = Date.now()): Promise<number> {
+  const { rowCount } = await db.query('DELETE FROM used_nonces WHERE expires_at <= $1', [
+    new Date(now),
+  ]);
+  return rowCount ?? 0;
 }
 
 function reject(reply: FastifyReply, status: number, message: string): undefined {
@@ -121,12 +139,12 @@ function reject(reply: FastifyReply, status: number, message: string): undefined
  * campaign id, when required) on success, or `undefined` after sending an
  * error response.
  */
-export function verifySignedRequest(
+export async function verifySignedRequest(
   req: FastifyRequest,
   reply: FastifyReply,
   purpose: string,
   options: { expectedAddress?: string; requireCampaign?: boolean } = {},
-): SignedIdentity | undefined {
+): Promise<SignedIdentity | undefined> {
   const parsed = signedHeaders.safeParse(req.headers);
   if (!parsed.success) {
     return reject(reply, 401, 'A valid wallet signature is required');
@@ -165,9 +183,31 @@ export function verifySignedRequest(
 
   // Only consume the nonce after the signature is known to be good, so a
   // random caller cannot burn somebody else's nonce.
-  if (!consumeOnce(`${purpose}:${h['x-stellar-address']}:${h['x-stellar-nonce']}`, now)) {
+  const nonceKey = `${purpose}:${h['x-stellar-address']}:${h['x-stellar-nonce']}`;
+  if (!(await consumeOnce(req.server.db, nonceKey, h['x-stellar-timestamp'], now))) {
     return reject(reply, 401, 'Signature has already been used');
   }
 
   return { address: h['x-stellar-address'], campaignId: h['x-stellar-campaign'] };
+}
+
+/**
+ * Deletes expired nonces every `intervalMs` (default: one signature window). Errors are logged
+ * and the next tick tries again; a missed prune only leaves a few dead rows behind, because an
+ * expired row is never treated as used.
+ */
+export function startNoncePruner(
+  db: Db,
+  log: { error(obj: unknown, msg: string): void },
+  intervalMs = MAX_AGE_MS,
+): NodeJS.Timeout {
+  const tick = async () => {
+    try {
+      await pruneExpiredNonces(db);
+    } catch (err) {
+      log.error({ err }, 'pruning expired signature nonces failed; will retry');
+    }
+  };
+  void tick();
+  return setInterval(() => void tick(), intervalMs);
 }
