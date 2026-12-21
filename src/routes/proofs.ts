@@ -37,6 +37,9 @@ function displayName(raw: string, position: number, extension: string): string {
   return cleaned || `file-${position + 1}${extension}`;
 }
 
+/** The proof form sends three text fields. Anything beyond this is rejected (#272). */
+const MAX_FORM_FIELDS = 10;
+
 const fields = z.object({
   campaignId: z.coerce.bigint().nonnegative(),
   milestoneIndex: z.coerce.number().int().min(0),
@@ -114,6 +117,7 @@ export async function proofRoutes(app: FastifyInstance) {
 
     const id = randomUUID();
     const raw: Record<string, string> = {};
+    let fieldCount = 0;
     const files: StoredFile[] = [];
     // Keys written by this request. Whatever is still listed when it ends is removed.
     const written: string[] = [];
@@ -121,6 +125,14 @@ export async function proofRoutes(app: FastifyInstance) {
     try {
       for await (const part of req.parts()) {
         if (part.type === 'field') {
+          const truncated = part as { fieldnameTruncated?: boolean; valueTruncated?: boolean };
+          if (truncated.fieldnameTruncated || truncated.valueTruncated || fieldCount >= MAX_FORM_FIELDS) {
+            return reply.code(400).send({
+              error: 'invalid_field',
+              message: `Form may have up to ${MAX_FORM_FIELDS} fields, each within the size limit`,
+            });
+          }
+          fieldCount += 1;
           raw[part.fieldname] = String(part.value);
           continue;
         }

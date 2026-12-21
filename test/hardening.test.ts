@@ -502,3 +502,29 @@ describe('GET /metrics', () => {
     }
   });
 });
+
+describe('proof upload form limits', () => {
+  const fields = [
+    { name: 'campaignId', value: '0' },
+    { name: 'milestoneIndex', value: '0' },
+    { name: 'note', value: 'Water tanks delivered to 3 camps' },
+  ];
+
+  it('rejects a text field larger than the field size limit', async () => {
+    const { payload, headers } = multipartBody([
+      ...fields,
+      { name: 'padding', value: 'x'.repeat(9 * 1024) },
+    ]);
+    const res = await app.inject({ method: 'POST', url: '/proofs', payload, headers });
+    expect([400, 413]).toContain(res.statusCode);
+    expect(res.statusCode).not.toBe(201);
+  });
+
+  it('rejects more form fields than the form allows', async () => {
+    const extra = Array.from({ length: 12 }, (_, i) => ({ name: `extra${i}`, value: 'x' }));
+    const { payload, headers } = multipartBody([...fields, ...extra]);
+    const res = await app.inject({ method: 'POST', url: '/proofs', payload, headers });
+    expect([400, 413]).toContain(res.statusCode);
+    expect(res.statusCode).not.toBe(201);
+  });
+});

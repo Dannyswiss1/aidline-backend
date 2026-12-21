@@ -138,7 +138,11 @@ export async function buildApp(
   }
   await app.register(cors, { origin: config.corsOrigins });
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
-  await app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 5 } });
+  // Form fields are capped too: the proof form has three fields, and the note is at most 2000
+  // characters, so the 8 KB field limit leaves room for multi-byte text (#272).
+  await app.register(multipart, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 10, fieldSize: 8 * 1024, fieldNameSize: 100 },
+  });
 
   app.addHook('onResponse', (req, reply, done) => {
     req.log.info(
