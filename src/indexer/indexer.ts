@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 
 import type { Db } from '../db/pool.js';
 import { timeRpcCall } from '../metrics.js';
-import type { ContractReader } from '../stellar/contract.js';
+import type { ChainCampaign, CampaignBeneficiary, ContractReader } from '../stellar/contract.js';
 import { decodeEvent, type AidlineEvent } from '../stellar/events.js';
 import { recordEvent, upsertCampaign } from './store.js';
 
@@ -12,6 +12,12 @@ const PAGE_SIZE = 100;
 const KNOWN_STATUSES: string[] = ['active', 'completed', 'cancelled'];
 const CAMPAIGN_READ_CONCURRENCY = 5;
 const MAX_FAILURE_BACKOFF_MS = 120_000;
+
+type EnrichedCampaign = {
+  campaign: ChainCampaign;
+  beneficiaries: CampaignBeneficiary[];
+  dueDates: (bigint | null)[];
+};
 
 /**
  * Phrases that appear in Soroban RPC error messages when the stored cursor
@@ -211,9 +217,9 @@ export class Indexer {
       }
       for (const ev of events) {
         if ('campaignId' in ev) {
-          const campaign = campaigns.get(ev.campaignId);
-          if (campaign) {
-            await upsertCampaign(client, campaign, ev);
+          const entry = campaigns.get(ev.campaignId);
+          if (entry) {
+            await upsertCampaign(client, entry.campaign, ev, entry.beneficiaries, entry.dueDates);
           } else {
             await client.query(
               'INSERT INTO campaign_refresh_queue (campaign_id) VALUES ($1) ON CONFLICT DO NOTHING',
@@ -269,7 +275,9 @@ export class Indexer {
       await client.query('BEGIN');
       for (let id = 1n; id <= count; id++) {
         const campaign = await this.opts.contract.getCampaign(id);
-        await upsertCampaign(client, campaign, { ledger: 0, closedAt: new Date() });
+        const beneficiaries = await this.opts.contract.getBeneficiaries?.(id) ?? [];
+        const dueDates = await this.opts.contract.getMilestoneDueDates?.(id) ?? [];
+        await upsertCampaign(client, campaign, { ledger: 0, closedAt: new Date() }, beneficiaries, dueDates);
       }
       await client.query(
         `INSERT INTO indexer_state (id,cursor,last_ledger,updated_at) VALUES (1,NULL,NULL,now()) ON CONFLICT (id) DO UPDATE SET cursor=NULL, updated_at=now()`,
@@ -339,13 +347,15 @@ export class Indexer {
           continue;
         }
 
+        const beneficiaries = await contract.getBeneficiaries?.(id) ?? [];
+        const dueDates = await contract.getMilestoneDueDates?.(id) ?? [];
         // upsertCampaign uses the seenAt.ledger and seenAt.closedAt only for
         // created_ledger / created_at, which are already set. We pass the
         // recovery ledger so the timestamps remain plausible.
         await upsertCampaign(client, chainCampaign, {
           ledger: oldestLedger,
           closedAt: new Date(),
-        });
+        }, beneficiaries, dueDates);
       }
 
       // Step 3: Reset the cursor to the oldest available ledger.
@@ -413,7 +423,7 @@ export class Indexer {
       const client = await this.opts.db.connect();
       try {
         await client.query('BEGIN');
-        await upsertCampaign(client, campaign, { ledger: 0, closedAt: new Date() });
+        await upsertCampaign(client, campaign.campaign, { ledger: 0, closedAt: new Date() }, campaign.beneficiaries, campaign.dueDates);
         const pending = await client.query<{ payload: AidlineEvent }>(
           'SELECT payload FROM pending_campaign_events WHERE campaign_id = $1 ORDER BY created_at, event_id',
           [row.campaign_id],
@@ -456,7 +466,7 @@ export class Indexer {
   }
 
   private async readCampaigns(ids: bigint[]) {
-    const results = new Map<bigint, Awaited<ReturnType<ContractReader['getCampaign']>>>();
+    const results = new Map<bigint, EnrichedCampaign>();
     let next = 0;
     await Promise.all(
       Array.from({ length: Math.min(CAMPAIGN_READ_CONCURRENCY, ids.length) }, async () => {
@@ -465,7 +475,9 @@ export class Indexer {
           try {
             const campaign = await this.opts.contract.getCampaign(id);
             if (KNOWN_STATUSES.includes(campaign.status)) {
-              results.set(id, campaign);
+              const beneficiaries = await this.opts.contract.getBeneficiaries?.(id) ?? [];
+              const dueDates = await this.opts.contract.getMilestoneDueDates?.(id) ?? [];
+              results.set(id, { campaign, beneficiaries, dueDates });
             } else if (!this.warnedCampaigns.has(id.toString())) {
               this.opts.log.warn(
                 { campaignId: id.toString(), status: campaign.status },

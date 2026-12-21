@@ -107,7 +107,7 @@ const CAMPAIGN_COLUMNS = `
   c.id, c.kind, ${STATUS_SQL} AS status, c.creator, c.beneficiary, c.verifier,
   c.goal, c.raised, c.released, c.milestones, c.milestones_released AS "milestonesReleased",
   c.min_donation AS "minDonation", c.deadline, c.metadata_uri AS "metadataUri",
-  c.created_at AS "createdAt",
+  c.created_at AS "createdAt", c.beneficiaries, c.milestone_due_dates AS "milestoneDueDates",
   COALESCE(dc.donor_count, 0) AS "donorCount",
   COALESCE(rc.refund_count, 0) AS "refundCount",
   CASE WHEN m.id IS NULL THEN NULL ELSE json_build_object(
@@ -161,6 +161,14 @@ const metadataProps = {
   imageUrl: nullableString,
 } as const;
 
+const beneficiarySchema = {
+  type: 'object',
+  properties: {
+    beneficiary: { type: 'string' },
+    share: amount,
+  },
+} as const;
+
 const campaignSchema = {
   type: 'object',
   properties: {
@@ -169,6 +177,11 @@ const campaignSchema = {
     status: { type: 'string', enum: ['active', 'completed', 'cancelled', 'expired'] },
     creator: { type: 'string' },
     beneficiary: { type: 'string' },
+    beneficiaries: {
+      type: 'array',
+      items: beneficiarySchema,
+      description: 'Split campaign beneficiaries and their shares in stroops',
+    },
     verifier: { type: 'string' },
     goal: amount,
     raised: amount,
@@ -198,6 +211,7 @@ const milestoneSchema = {
   properties: {
     index: { type: 'integer' },
     amount,
+    dueDate: nullableDateTime,
     released: { type: 'boolean' },
     releasedAt: nullableDateTime,
     txHash: nullableString,
@@ -514,11 +528,15 @@ export async function campaignRoutes(app: FastifyInstance) {
       );
       const base = app.config.PUBLIC_BASE_URL;
       const byIndex = new Map(releases.rows.map((r) => [r.index, r]));
+      const { metadataDescription, milestoneDueDates, ...campaign } = row;
+      const dueDates = Array.isArray(milestoneDueDates) ? milestoneDueDates : [];
       const milestones = (row.milestones as string[]).map((amount, index) => {
         const release = byIndex.get(index);
+        const due = dueDates[index];
         return {
           index,
           amount,
+          dueDate: due != null ? new Date(Number(due) * 1000).toISOString() : null,
           released: Boolean(release),
           releasedAt: release?.releasedAt ?? null,
           fee: release?.fee ?? null,

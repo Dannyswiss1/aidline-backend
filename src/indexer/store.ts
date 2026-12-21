@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { metadataIdFromUri, proofIdFromUri } from '../lib/uris.js';
-import type { ChainCampaign } from '../stellar/contract.js';
+import type { ChainCampaign, CampaignBeneficiary } from '../stellar/contract.js';
 import type { AidlineEvent } from '../stellar/events.js';
 import { enqueueCampaignWebhook, enqueueReleaseWebhook } from '../webhooks/deliveries.js';
 
@@ -9,6 +9,8 @@ export async function upsertCampaign(
   client: PoolClient,
   c: ChainCampaign,
   seenAt: { ledger: number; closedAt: Date },
+  beneficiaries: CampaignBeneficiary[] = [],
+  dueDates: (bigint | null)[] = [],
 ): Promise<void> {
   const metadataId = metadataIdFromUri(c.metadataUri);
   // Only link metadata we actually have, so a foreign URI never breaks the FK.
@@ -19,17 +21,19 @@ export async function upsertCampaign(
   await client.query(
     `INSERT INTO campaigns (id, creator, beneficiary, verifier, kind, metadata_uri, metadata_id,
        goal, min_donation, deadline, milestones, milestones_released, raised, released, status,
-       created_ledger, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), $11, $12, $13, $14, $15, $16, $17)
-     ON CONFLICT (id) DO UPDATE SET
-       verifier = EXCLUDED.verifier,
-       metadata_id = COALESCE(campaigns.metadata_id, EXCLUDED.metadata_id),
-       min_donation = COALESCE(EXCLUDED.min_donation, campaigns.min_donation),
-       milestones_released = EXCLUDED.milestones_released,
-       raised = EXCLUDED.raised,
-       released = EXCLUDED.released,
-       status = EXCLUDED.status,
-       updated_at = now()`,
+       created_ledger, created_at, beneficiaries, milestone_due_dates)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), $11, $12, $13, $14, $15, $16, $17, $18, $19)
+      ON CONFLICT (id) DO UPDATE SET
+        verifier = EXCLUDED.verifier,
+        metadata_id = COALESCE(campaigns.metadata_id, EXCLUDED.metadata_id),
+        min_donation = COALESCE(EXCLUDED.min_donation, campaigns.min_donation),
+        milestones_released = EXCLUDED.milestones_released,
+        raised = EXCLUDED.raised,
+        released = EXCLUDED.released,
+        status = EXCLUDED.status,
+        beneficiaries = EXCLUDED.beneficiaries,
+        milestone_due_dates = EXCLUDED.milestone_due_dates,
+        updated_at = now()`,
     [
       c.id.toString(),
       c.creator,
@@ -48,6 +52,8 @@ export async function upsertCampaign(
       c.status,
       seenAt.ledger,
       seenAt.closedAt,
+      JSON.stringify(beneficiaries.map((b) => ({ beneficiary: b.beneficiary, share: b.share.toString() }))),
+      JSON.stringify(dueDates.map((d) => (d === null ? null : d.toString()))),
     ],
   );
 }

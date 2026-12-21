@@ -5,6 +5,7 @@ import { csvDocument, csvRow } from '../lib/csv.js';
 import { pagination, stellarAddress } from '../lib/http.js';
 import {
   amount,
+  dateTime,
   documentRoute,
   errorResponse,
   nullableString,
@@ -179,4 +180,109 @@ export async function donorRoutes(app: FastifyInstance) {
       .header('Content-Disposition', `attachment; filename="donor-${address}.csv"`)
       .send(csv);
   });
+}
+
+/**
+ * `GET /receipts/:txHash` returns the donation behind a transaction hash together
+ * with its campaign, so a shareable receipt page can show who gave, how much, when
+ * and to which campaign. A malformed hash is a `400`, an unknown hash a `404`.
+ */
+export async function receiptRoutes(app: FastifyInstance) {
+  const txHashParam = z.object({
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/, 'the transaction hash is a 64-character hex string'),
+  });
+
+  app.get(
+    '/receipts/:txHash',
+    {
+      schema: {
+        tags: ['receipts'],
+        summary: 'A donation receipt by transaction hash',
+        params: txHashParam,
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              donation: {
+                type: 'object',
+                properties: {
+                  donor: { type: 'string' },
+                  amount,
+                  txHash: { type: 'string' },
+                  createdAt: dateTime,
+                },
+              },
+              campaign: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  title: nullableString,
+                  status: { type: 'string' },
+                  goal: amount,
+                  raised: amount,
+                  released: amount,
+                  refunded: amount,
+                  beneficiary: { type: 'string' },
+                },
+              },
+              txHash: { type: 'string' },
+            },
+          },
+          400: errorResponse('The transaction hash is invalid'),
+          404: errorResponse('The donation does not exist'),
+        },
+      },
+    },
+    async (req, reply) => {
+      const { txHash } = txHashParam.parse(req.params);
+      const { rows } = await app.db.query<{
+        donor: string;
+        amount: string;
+        tx_hash: string;
+        created_at: Date;
+        campaign_id: string;
+        beneficiary: string;
+        goal: string;
+        raised: string;
+        released: string;
+        status: string;
+        campaign_title: string | null;
+        refunded: string;
+      }>(
+        `SELECT d.donor, d.amount, d.tx_hash, d.created_at,
+                c.id AS campaign_id, c.beneficiary, c.goal, c.raised, c.released, c.status,
+                m.title AS campaign_title,
+                COALESCE((
+                  SELECT sum(r.amount) FROM refunds r WHERE r.campaign_id = c.id
+                ), 0) AS refunded
+         FROM donations d
+         JOIN campaigns c ON c.id = d.campaign_id
+         LEFT JOIN campaign_metadata m ON m.id = c.metadata_id
+         WHERE d.tx_hash = $1`,
+        [txHash],
+      );
+      const row = rows[0];
+      if (!row) return notFound(reply, 'donation');
+
+      return {
+        donation: {
+          donor: row.donor,
+          amount: row.amount,
+          txHash: row.tx_hash,
+          createdAt: row.created_at,
+        },
+        campaign: {
+          id: row.campaign_id,
+          title: row.campaign_title,
+          status: row.status,
+          goal: row.goal,
+          raised: row.raised,
+          released: row.released,
+          refunded: row.refunded,
+          beneficiary: row.beneficiary,
+        },
+        txHash: row.tx_hash,
+      };
+    },
+  );
 }

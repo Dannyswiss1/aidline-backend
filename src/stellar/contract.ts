@@ -32,9 +32,19 @@ export interface ChainCampaign {
   status: 'active' | 'completed' | 'cancelled';
 }
 
+/** One beneficiary of a split campaign and their share of each payout, in stroops. */
+export interface CampaignBeneficiary {
+  beneficiary: string;
+  share: bigint;
+}
+
 export interface ContractReader {
   getCampaign(id: bigint): Promise<ChainCampaign>;
   getCampaignCount?: () => Promise<bigint>;
+  /** Beneficiaries and their shares for a split campaign, when the contract exposes them. */
+  getBeneficiaries?(id: bigint): Promise<CampaignBeneficiary[]>;
+  /** Due date per milestone (aligned with `milestones`), null when a milestone has none. */
+  getMilestoneDueDates?(id: bigint): Promise<(bigint | null)[]>;
 }
 
 /**
@@ -80,6 +90,18 @@ export class AidlineContract implements ContractReader, ContractTtlExtender, Ver
   async getVerifierStats(verifier: string): Promise<ChainVerifierStats> {
     const raw = await this.read('verifier_stats', new Address(verifier).toScVal());
     return parseVerifierStats(raw);
+  }
+
+  /** Beneficiaries and their shares for a split campaign (`get_beneficiaries`). */
+  async getBeneficiaries(id: bigint): Promise<CampaignBeneficiary[]> {
+    const raw = await this.read('get_beneficiaries', nativeToScVal(id, { type: 'u64' }));
+    return parseBeneficiaries(raw);
+  }
+
+  /** Due date per milestone aligned with `milestones`, null when unset (`milestone_due_dates`). */
+  async getMilestoneDueDates(id: bigint): Promise<(bigint | null)[]> {
+    const raw = await this.read('milestone_due_dates', nativeToScVal(id, { type: 'u64' }));
+    return parseDueDates(raw);
   }
 
   /**
@@ -188,4 +210,22 @@ export function parseVerifierStats(raw: unknown): ChainVerifierStats {
     campaignsCancelled: Number(field('campaigns_cancelled')),
     totalSlashed: field('total_slashed'),
   };
+}
+
+function asArray(raw: unknown): unknown[] {
+  return Array.isArray(raw) ? raw : [];
+}
+
+export function parseBeneficiaries(raw: unknown): CampaignBeneficiary[] {
+  return asArray(raw).map((b) => {
+    const x = b as Record<string, unknown>;
+    return {
+      beneficiary: String(x.beneficiary ?? x.account ?? x.address ?? ''),
+      share: x.share === undefined || x.share === null ? 0n : BigInt(x.share as bigint),
+    };
+  });
+}
+
+export function parseDueDates(raw: unknown): (bigint | null)[] {
+  return asArray(raw).map((d) => (d === null || d === undefined ? null : BigInt(d as bigint)));
 }

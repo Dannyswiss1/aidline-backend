@@ -158,6 +158,10 @@ Returns `{ items, total }`. Each item:
   "createdAt": "...",
   "donorCount": 1,
   "refundCount": 0,
+  "beneficiaries": [
+    { "beneficiary": "G...", "share": "500000000" },
+    { "beneficiary": "G...", "share": "500000000" }
+  ],
   "metadata": {
     "title": "...",
     "summary": "...",
@@ -179,13 +183,13 @@ The same fields, plus `metadata.description` and a milestone timeline:
 ```json
 "milestones": [
   {
-    "index": 0, "amount": "1000000000", "released": true,
+    "index": 0, "amount": "1000000000", "dueDate": null, "released": true,
     "fee": "10000000", "netAmount": "990000000",
     "releasedAt": "...", "txHash": "4c5d...",
     "proofUri": "http://.../proofs/<id>",
     "proof": { "id": "...", "note": "Delivered 40 water tanks", "files": [{ "name": "...", "type": "image/png", "size": 204800, "url": "..." }] }
   },
-  { "index": 1, "amount": "1500000000", "released": false, "fee": null, "netAmount": null, "releasedAt": null, "txHash": null, "proofUri": null, "proof": null }
+  { "index": 1, "amount": "1500000000", "dueDate": "2026-10-15T00:00:00.000Z", "released": false, "fee": null, "netAmount": null, "releasedAt": null, "txHash": null, "proofUri": null, "proof": null }
 ]
 ```
 
@@ -406,6 +410,28 @@ curl -s "$URL" | shasum -a 256        # macOS
 
 If the two values differ, the stored file is not the one the verifier uploaded.
 
+## Covers
+
+### `POST /covers`
+
+Upload one campaign cover photo: a single JPEG, PNG or WebP image up to 5 MB. The bytes are
+checked against the declared content type, so a file whose contents do not match is rejected.
+The image is stored under `covers/` and a public URL is returned.
+
+With `REQUIRE_SIGNED_WRITES` on, the request must carry a valid wallet signature
+(`purpose: cover:upload`, see [Wallet signed writes](#wallet-signed-writes)).
+
+Returns `201 { "id", "url", "file" }`. `file` has `name`, `type`, `size` (bytes), `url` and
+`sha256`.
+
+| Status | body `error`          | Condition                                               |
+| ------ | --------------------- | ------------------------------------------------------- |
+| 401    | `unauthorized`        | Missing, expired, invalid or replayed signature         |
+| 400    | `invalid_file`        | Not a JPEG, PNG or WebP, or contents do not match type  |
+| 413    | `file_too_large`      | Image is larger than 5 MB                               |
+
+Rejected uploads leave no file behind.
+
 ## Verifiers
 
 ### `GET /verifiers`
@@ -480,6 +506,44 @@ A CSV file of one donor's donations and refunds, oldest first. It uses the same 
 `type` is `donation` or `refund`. `campaignTitle` is empty when the campaign has no metadata. A donor with no history gets the header row only.
 
 **Errors**: `400 validation_error` when the address is not a valid Stellar account.
+
+## Receipts
+
+### `GET /receipts/:txHash`
+
+Returns the donation behind a transaction hash, together with its campaign, for a
+shareable receipt page. `txHash` must be a 64-character hex string; otherwise the
+request is `400`. An unknown hash returns `404`.
+
+```json
+{
+  "donation": {
+    "donor": "G...",
+    "amount": "500000000",
+    "txHash": "abc123...",
+    "createdAt": "2026-10-01T12:00:00.000Z"
+  },
+  "campaign": {
+    "id": "0",
+    "title": "Emergency flood relief",
+    "status": "active",
+    "goal": "2500000000",
+    "raised": "1200000000",
+    "released": "1000000000",
+    "refunded": "0",
+    "beneficiary": "G..."
+  },
+  "txHash": "abc123..."
+}
+```
+
+`refunded` is the total amount refunded from the campaign so far. Amounts are stroop
+strings; `title` is `null` when the campaign has no metadata.
+
+| Status | body `error`       | Condition                          |
+| ------ | ------------------ | ---------------------------------- |
+| 400    | `validation_error` | `txHash` is not a 64-char hex string |
+| 404    | `not_found`        | No donation with that hash         |
 
 ## Sponsors
 
